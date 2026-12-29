@@ -8,8 +8,11 @@ import {
 } from 'firebase/firestore';
 import {
   BookOpen,
+  CheckCircle2,
+  ClipboardCheck,
   Download,
   Edit3,
+  FileSpreadsheet,
   FileText,
   Lock,
   Plus,
@@ -21,8 +24,11 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
+import { BatchUploadModal } from './BatchUploadModal';
+import { LAPORAN_TEMPLATE_SPEC, validateLaporanBatch } from '../lib/batchImport';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
+  buildTaftisanDocId,
   downloadCSV,
   formatTanggalIndonesia,
   generateDocId,
@@ -30,6 +36,8 @@ import {
   hitungPredikat,
   hitungRataDasarLaporan,
   hitungRataLaporan,
+  isValidTaftisanNumericScore,
+  normalizePeriodKey,
   sanitizeIdSegment,
 } from '../lib/format';
 import {
@@ -55,8 +63,11 @@ import {
   PengaturanAkademikConfig,
   PredikatAkademik,
   Santri,
+  SATUAN_HAD_OPTIONS,
+  SatuanHad,
   StaffAdmin,
   StatusVerifikasi,
+  TaftisanKitab,
 } from '../types/pesantren';
 
 interface AkademikViewProps {
@@ -71,7 +82,9 @@ interface AkademikViewProps {
   currentUserUid: string;
   currentUserEmail: string;
   currentUserDisplayName?: string;
+  activePondokId?: string;
   isAdmin: boolean;
+  isSuperAdmin?: boolean;
   isAsatidz?: boolean;
   canAccessPayroll?: boolean;
   userJenjangAkses: JenjangAkses;
@@ -81,6 +94,8 @@ interface AkademikViewProps {
   openCreateSignal?: number;
   onClearPreselected?: () => void;
   onPrintRaport?: (santriId: string) => void;
+  taftisanList?: TaftisanKitab[];
+  onNavigateTaftisan?: () => void;
 }
 
 interface LaporanFormState {
@@ -99,6 +114,7 @@ interface LaporanFormState {
   nilaiSyafaat: number;
   predikat: PredikatAkademik;
   catatanPerkembangan: string;
+  isUjianSemester: boolean;
 }
 
 export const AkademikView: React.FC<AkademikViewProps> = ({
@@ -113,7 +129,9 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
   currentUserUid,
   currentUserEmail,
   currentUserDisplayName = '',
+  activePondokId = 'default',
   isAdmin,
+  isSuperAdmin = false,
   isAsatidz = false,
   canAccessPayroll = false,
   userJenjangAkses,
@@ -123,6 +141,8 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
   openCreateSignal,
   onClearPreselected,
   onPrintRaport,
+  taftisanList = [],
+  onNavigateTaftisan,
 }) => {
   const [activeTab, setActiveTab] = useState<'laporan' | 'rekap'>('laporan');
   const [searchQuery, setSearchQuery] = useState('');
@@ -135,6 +155,7 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
   const [guruFilter, setGuruFilter] = useState<string>('Semua');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [batchUploadOpen, setBatchUploadOpen] = useState(false);
   const [editingLaporan, setEditingLaporan] = useState<LaporanAkademik | null>(null);
   const [selectedLaporan, setSelectedLaporan] = useState<LaporanAkademik | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -151,10 +172,15 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
   // Dirosah / Pelajaran catalog management
   const [isDirosahModalOpen, setIsDirosahModalOpen] = useState(false);
   const [newDirosahNama, setNewDirosahNama] = useState('');
+  const [newDirosahNamaArab, setNewDirosahNamaArab] = useState('');
   const [newDirosahJenjang, setNewDirosahJenjang] = useState<JenjangAkses>(
     userJenjangAkses === 'Semua' ? 'Madin' : userJenjangAkses
   );
   const [newDirosahKet, setNewDirosahKet] = useState('');
+  const [newDirosahKkm, setNewDirosahKkm] = useState<string>('');
+  const [newDirosahHad, setNewDirosahHad] = useState<string>('');
+  const [newDirosahSatuanHad, setNewDirosahSatuanHad] = useState<SatuanHad>('bait');
+  const [newDirosahWajibTaftisan, setNewDirosahWajibTaftisan] = useState(false);
   const [savingDirosah, setSavingDirosah] = useState(false);
   const [dirosahError, setDirosahError] = useState<string | null>(null);
   const [showInlineAddDirosah, setShowInlineAddDirosah] = useState(false);
@@ -237,6 +263,7 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
       nilaiSyafaat: 0,
       predikat: 'Jayyid Jiddan',
       catatanPerkembangan: '',
+      isUjianSemester: false,
     };
   };
 
@@ -555,6 +582,42 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
     return lap.createdBy === currentUserUid;
   };
 
+  const handleApproveWali = async (
+    lap: LaporanAkademik,
+    withCatatanWali = true
+  ) => {
+    setUpdatingStatusId(lap.id);
+    try {
+      const cleanNote = catatanWaliDraft.trim().slice(0, FIELD_LIMITS.CATATAN_WALI_MAX);
+      const patch: Record<string, unknown> = {
+        disetujuiWali: true,
+        disetujuiWaliBy: currentUserUid,
+        disetujuiWaliAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (withCatatanWali) {
+        patch.catatanWaliKelas = cleanNote;
+      }
+      await updateDoc(doc(db, 'laporanAkademik', lap.id), patch);
+      if (selectedLaporan?.id === lap.id) {
+        setSelectedLaporan({
+          ...lap,
+          disetujuiWali: true,
+          disetujuiWaliBy: currentUserUid,
+          ...(withCatatanWali ? { catatanWaliKelas: cleanNote } : {}),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `laporanAkademik/${lap.id}`
+      );
+    } finally {
+      setUpdatingStatusId(null);
+    }
+  };
+
   const handleUpdateVerification = async (
     lap: LaporanAkademik,
     nextStatus: StatusVerifikasi,
@@ -571,6 +634,11 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
       if (nextLocked) {
         patch.lockedBy = currentUserUid;
         patch.lockedAt = serverTimestamp();
+        if (!lap.disetujuiWali) {
+          patch.disetujuiWali = true;
+          patch.disetujuiWaliBy = currentUserUid;
+          patch.disetujuiWaliAt = serverTimestamp();
+        }
       } else if (isAdmin) {
         patch.lockedBy = '';
       }
@@ -585,6 +653,7 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
           ...lap,
           statusVerifikasi: nextStatus,
           isLocked: nextLocked,
+          ...(nextLocked ? { disetujuiWali: true, disetujuiWaliBy: currentUserUid } : {}),
           ...(withCatatanWali
             ? {
                 catatanWaliKelas: catatanWaliDraft
@@ -632,7 +701,14 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
   const createDirosahEntry = async (
     namaRaw: string,
     jenjangVal: JenjangAkses,
-    keteranganRaw: string
+    keteranganRaw: string,
+    extras?: {
+      namaArab?: string;
+      kkmNilai?: number;
+      hadMukhafadhoh?: number;
+      satuanHad?: SatuanHad;
+      wajibTaftisan?: boolean;
+    }
   ): Promise<string | null> => {
     const nama = namaRaw.trim().slice(0, FIELD_LIMITS.DIROSAH_NAMA_MAX);
     const keterangan = keteranganRaw
@@ -657,7 +733,7 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
       currentUserEmail
     );
 
-    await setDoc(doc(db, 'dirosah', docId), {
+    const payload: Record<string, unknown> = {
       nama,
       jenjang: effectiveJenjang,
       keterangan,
@@ -665,7 +741,22 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
       createdBy: currentUserUid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (extras?.namaArab?.trim()) {
+      payload.namaArab = extras.namaArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX);
+    }
+    if (typeof extras?.kkmNilai === 'number' && !Number.isNaN(extras.kkmNilai)) {
+      payload.kkmNilai = Math.min(100, Math.max(0, extras.kkmNilai));
+    }
+    if (typeof extras?.hadMukhafadhoh === 'number' && !Number.isNaN(extras.hadMukhafadhoh) && extras.hadMukhafadhoh > 0) {
+      payload.hadMukhafadhoh = Math.min(10000, Math.max(0, extras.hadMukhafadhoh));
+      if (extras.satuanHad) payload.satuanHad = extras.satuanHad;
+    }
+    if (extras?.wajibTaftisan) {
+      payload.wajibTaftisan = true;
+    }
+
+    await setDoc(doc(db, 'dirosah', docId), payload);
     return nama;
   };
 
@@ -676,11 +767,23 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
       setDirosahError('Nama pelajaran / dirosah minimal 2 karakter.');
       return;
     }
+    const parsedKkm = newDirosahKkm.trim() !== '' ? Number(newDirosahKkm) : undefined;
+    const parsedHad = newDirosahHad.trim() !== '' ? Number(newDirosahHad) : undefined;
     setSavingDirosah(true);
     try {
-      await createDirosahEntry(newDirosahNama, newDirosahJenjang, newDirosahKet);
+      await createDirosahEntry(newDirosahNama, newDirosahJenjang, newDirosahKet, {
+        namaArab: newDirosahNamaArab,
+        kkmNilai: parsedKkm,
+        hadMukhafadhoh: parsedHad,
+        satuanHad: newDirosahSatuanHad,
+        wajibTaftisan: newDirosahWajibTaftisan,
+      });
       setNewDirosahNama('');
+      setNewDirosahNamaArab('');
       setNewDirosahKet('');
+      setNewDirosahKkm('');
+      setNewDirosahHad('');
+      setNewDirosahWajibTaftisan(false);
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, 'dirosah');
     } finally {
@@ -738,6 +841,7 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
       nilaiSyafaat: syafaat,
       predikat: lap.predikat,
       catatanPerkembangan: lap.catatanPerkembangan,
+      isUjianSemester: Boolean(lap.isUjianSemester),
     });
     setNewAspekName('');
     setShowExtraAspek(extra.length > 0);
@@ -852,6 +956,48 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
         nilai: Math.min(100, Math.max(0, Number(a.nilai) || 0)),
       }));
 
+    const matchedDirosah = dirosahList.find(
+      (d) =>
+        d.nama.trim().toLowerCase() === form.kitabMateri.trim().toLowerCase() &&
+        (d.jenjang === 'Semua' || d.jenjang === santriJenjang)
+    );
+    const derivedPeriodeKey = normalizePeriodKey(form.periode);
+    const derivedTaftisanDocId =
+      matchedDirosah && derivedPeriodeKey
+        ? buildTaftisanDocId(derivedPeriodeKey, matchedDirosah.id, santri.id)
+        : '';
+    const matchedTaftisan = derivedTaftisanDocId
+      ? taftisanList.find((t) => t.id === derivedTaftisanDocId)
+      : undefined;
+    const hasValidTaftisanScore = Boolean(
+      matchedTaftisan &&
+        matchedTaftisan.santriId === santri.id &&
+        matchedTaftisan.dirosahId === matchedDirosah?.id &&
+        matchedTaftisan.periodeKey === derivedPeriodeKey &&
+        isValidTaftisanNumericScore(matchedTaftisan.nilaiTaftisan)
+    );
+
+    if (form.isUjianSemester) {
+      if (!matchedDirosah) {
+        setFormError(
+          'Untuk nilai ujian semester, daftarkan dirosah ini terlebih dahulu di Katalog Dirosah agar ID referensi Taftisan tersedia.'
+        );
+        return;
+      }
+      if (!derivedTaftisanDocId || derivedTaftisanDocId.length > 128) {
+        setFormError(
+          'Periode ujian terlalu panjang atau kosong sehingga kunci Taftisan tidak valid.'
+        );
+        return;
+      }
+      if (!hasValidTaftisanScore) {
+        setFormError(
+          'Menunggu Nilai Taftisan. Input nilai taftisan numerik (0–100) untuk santri, dirosah, dan periode ini terlebih dahulu.'
+        );
+        return;
+      }
+    }
+
     setSaving(true);
     try {
       if (editingLaporan) {
@@ -874,6 +1020,10 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
           catatanPerkembangan: form.catatanPerkembangan
             .trim()
             .slice(0, FIELD_LIMITS.CATATAN_AKADEMIK_MAX),
+          dirosahId: matchedDirosah?.id || '',
+          periodeKey: derivedPeriodeKey,
+          isUjianSemester: form.isUjianSemester,
+          taftisanDocId: form.isUjianSemester ? derivedTaftisanDocId : '',
           sharedWithEmails: targetEmails,
           updatedAt: serverTimestamp(),
         });
@@ -905,6 +1055,10 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
           statusVerifikasi: 'Draf',
           tahunAjaran: akademikConfig?.tahunAjaranAktif || DEFAULT_TAHUN_AJARAN,
           semester: akademikConfig?.semesterAktif || DEFAULT_SEMESTER,
+          dirosahId: matchedDirosah?.id || '',
+          periodeKey: derivedPeriodeKey,
+          isUjianSemester: form.isUjianSemester,
+          taftisanDocId: form.isUjianSemester ? derivedTaftisanDocId : '',
           sharedWithEmails: targetEmails,
           createdBy: currentUserUid,
           createdAt: serverTimestamp(),
@@ -1081,6 +1235,16 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
             >
               <BookOpen className="w-4 h-4" />
               Kelola Dirosah
+            </button>
+          )}
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => setBatchUploadOpen(true)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-semibold text-emerald-900 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              Batch Upload
             </button>
           )}
           <button
@@ -2132,22 +2296,30 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
                     <h4 className="text-xs font-semibold text-slate-800">
                       Status Verifikasi & Penguncian Nilai
                     </h4>
-                    <span
-                      className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded border ${
-                        selectedLaporan.isLocked || selectedLaporan.statusVerifikasi === 'Dikunci'
-                          ? 'bg-teal-50 text-teal-800 border-teal-200'
-                          : selectedLaporan.statusVerifikasi === 'Diajukan'
-                            ? 'bg-amber-50 text-amber-800 border-amber-200'
-                            : 'bg-slate-100 text-slate-700 border-slate-200'
-                      }`}
-                    >
-                      {(selectedLaporan.isLocked || selectedLaporan.statusVerifikasi === 'Dikunci') && (
-                        <Lock className="w-3 h-3" />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {selectedLaporan.disetujuiWali && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded border bg-emerald-50 text-emerald-800 border-emerald-200">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Disetujui Wali
+                        </span>
                       )}
-                      {selectedLaporan.isLocked || selectedLaporan.statusVerifikasi === 'Dikunci'
-                        ? 'Dikunci'
-                        : selectedLaporan.statusVerifikasi || 'Draf'}
-                    </span>
+                      <span
+                        className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded border ${
+                          selectedLaporan.isLocked || selectedLaporan.statusVerifikasi === 'Dikunci'
+                            ? 'bg-teal-50 text-teal-800 border-teal-200'
+                            : selectedLaporan.statusVerifikasi === 'Diajukan'
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : 'bg-slate-100 text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        {(selectedLaporan.isLocked || selectedLaporan.statusVerifikasi === 'Dikunci') && (
+                          <Lock className="w-3 h-3" />
+                        )}
+                        {selectedLaporan.isLocked || selectedLaporan.statusVerifikasi === 'Dikunci'
+                          ? 'Dikunci'
+                          : selectedLaporan.statusVerifikasi || 'Draf'}
+                      </span>
+                    </div>
                   </div>
 
                   {(canVerifyReport(selectedLaporan) || selectedLaporan.catatanWaliKelas) && (
@@ -2199,6 +2371,20 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
                         >
                           <Send className="w-3.5 h-3.5" />
                           Ajukan ke Wali Kelas
+                        </button>
+                      )}
+
+                    {!(selectedLaporan.isLocked || selectedLaporan.statusVerifikasi === 'Dikunci') &&
+                      canVerifyReport(selectedLaporan) &&
+                      !selectedLaporan.disetujuiWali && (
+                        <button
+                          type="button"
+                          disabled={updatingStatusId === selectedLaporan.id}
+                          onClick={() => handleApproveWali(selectedLaporan, true)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-900 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 disabled:opacity-60 rounded-lg"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Setujui Wali Kelas
                         </button>
                       )}
 
@@ -2793,22 +2979,119 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setIsModalOpen(false)}
-                    className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="px-4 py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-60 rounded-lg transition-colors"
-                  >
-                    {saving ? 'Menyimpan...' : 'Simpan Nilai'}
-                  </button>
-                </div>
+                {/* Prasyarat Taftisan Kitab untuk Ujian Semester */}
+                {(() => {
+                  const modalSantri = santriList.find((s) => s.id === form.santriId);
+                  const modalJenjang: JenjangPendidikan = modalSantri?.jenjang || 'Madin';
+                  const modalDirosah = dirosahList.find(
+                    (d) =>
+                      d.nama.trim().toLowerCase() === form.kitabMateri.trim().toLowerCase() &&
+                      (d.jenjang === 'Semua' || d.jenjang === modalJenjang)
+                  );
+                  const modalPeriodeKey = normalizePeriodKey(form.periode);
+                  const modalTaftisanDocId =
+                    modalSantri && modalDirosah && modalPeriodeKey
+                      ? buildTaftisanDocId(modalPeriodeKey, modalDirosah.id, modalSantri.id)
+                      : '';
+                  const modalTaftisan = modalTaftisanDocId
+                    ? taftisanList.find((t) => t.id === modalTaftisanDocId)
+                    : undefined;
+                  const modalHasTaftisan = Boolean(
+                    modalTaftisan &&
+                      modalTaftisan.santriId === modalSantri?.id &&
+                      modalTaftisan.dirosahId === modalDirosah?.id &&
+                      modalTaftisan.periodeKey === modalPeriodeKey &&
+                      isValidTaftisanNumericScore(modalTaftisan.nilaiTaftisan)
+                  );
+                  const isWaitingTaftisan = form.isUjianSemester && !modalHasTaftisan;
+
+                  return (
+                    <>
+                      <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                        <label className="flex items-start gap-2.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={form.isUjianSemester}
+                            onChange={(e) =>
+                              setForm({
+                                ...form,
+                                isUjianSemester: e.target.checked,
+                                jenisPeriode: e.target.checked ? 'Semester' : form.jenisPeriode,
+                              })
+                            }
+                            className="mt-0.5 rounded border-slate-300 text-teal-700 focus:ring-teal-700"
+                          />
+                          <div className="text-xs leading-snug">
+                            <span className="font-semibold text-slate-900">
+                              Nilai Ujian Semester (wajib ada nilai Taftisan Kitab)
+                            </span>
+                            <p className="text-slate-500 mt-0.5">
+                              Tanpa batas minimal kelulusan — cukup sudah ada nilai numerik taftisan (0–100).
+                            </p>
+                          </div>
+                        </label>
+
+                        {form.isUjianSemester && (
+                          <div
+                            className={`text-xs rounded-md px-3 py-2 border flex items-center justify-between gap-2 ${
+                              modalHasTaftisan
+                                ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                                : 'bg-amber-50 text-amber-950 border-amber-200'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">
+                                {modalHasTaftisan
+                                  ? `Nilai Taftisan tersedia: ${modalTaftisan?.nilaiTaftisan} (${modalTaftisan?.statusKitab || 'Lengkap'})`
+                                  : !modalDirosah
+                                    ? 'Dirosah belum tersimpan di Katalog Dirosah.'
+                                    : 'Menunggu Nilai Taftisan untuk santri, dirosah & periode ini.'}
+                              </span>
+                            </span>
+                            {!modalHasTaftisan && onNavigateTaftisan && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsModalOpen(false);
+                                  onNavigateTaftisan();
+                                }}
+                                className="font-semibold underline underline-offset-2 whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                Input Taftisan
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setIsModalOpen(false)}
+                          className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={saving || isWaitingTaftisan}
+                          className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+                            isWaitingTaftisan
+                              ? 'bg-amber-100 text-amber-900 border border-amber-300 cursor-not-allowed'
+                              : 'text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-60'
+                          }`}
+                        >
+                          {saving
+                            ? 'Menyimpan...'
+                            : isWaitingTaftisan
+                              ? 'Menunggu Nilai Taftisan'
+                              : 'Simpan Nilai'}
+                        </button>
+                      </div>
+                    </>
+                  );
+                })()}
               </form>
             </div>
           </div>
@@ -2882,7 +3165,54 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
                     </select>
                   </div>
                 </div>
-                <div className="flex flex-col sm:flex-row gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    dir="rtl"
+                    lang="ar"
+                    maxLength={FIELD_LIMITS.ARAB_NAMA_MAX}
+                    value={newDirosahNamaArab}
+                    onChange={(e) => setNewDirosahNamaArab(e.target.value)}
+                    placeholder="الاسم بالعربية (اختياري) — mis. النحو"
+                    className="w-full px-3 py-2 text-sm font-arabic bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                  />
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={newDirosahKkm}
+                      onChange={(e) => setNewDirosahKkm(e.target.value)}
+                      placeholder={`KKM (${kkmNilai})`}
+                      title="KKM khusus mata pelajaran ini (opsional, kosongkan untuk pakai KKM global)"
+                      className="w-full px-2.5 py-2 text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      max={10000}
+                      value={newDirosahHad}
+                      onChange={(e) => setNewDirosahHad(e.target.value)}
+                      placeholder="Had (opt)"
+                      title="Target hafalan / had mukhafadhoh (opsional)"
+                      className="w-full px-2.5 py-2 text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                    />
+                    <select
+                      value={newDirosahSatuanHad}
+                      onChange={(e) =>
+                        setNewDirosahSatuanHad(e.target.value as SatuanHad)
+                      }
+                      className="w-full px-2 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                    >
+                      {SATUAN_HAD_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.shortLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3">
                   <input
                     type="text"
                     maxLength={FIELD_LIMITS.DIROSAH_KETERANGAN_MAX}
@@ -2891,6 +3221,15 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
                     placeholder="Keterangan singkat (opsional, misal: Kitab rujukan kelas Wustha)"
                     className="flex-1 px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
                   />
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 whitespace-nowrap cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newDirosahWajibTaftisan}
+                      onChange={(e) => setNewDirosahWajibTaftisan(e.target.checked)}
+                      className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                    />
+                    Wajib Taftisan
+                  </label>
                   <button
                     type="submit"
                     disabled={savingDirosah}
@@ -2918,9 +3257,21 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
                         className="px-4 py-3 flex items-center justify-between gap-4 text-sm"
                       >
                         <div>
-                          <p className="font-medium text-slate-900">{d.nama}</p>
+                          <p className="font-medium text-slate-900">
+                            {d.nama}
+                            {d.namaArab && (
+                              <span dir="rtl" lang="ar" className="font-arabic text-sm text-slate-600 ml-2">
+                                ({d.namaArab})
+                              </span>
+                            )}
+                          </p>
                           <p className="text-xs text-slate-500">
                             {getJenjangLabel(d.jenjang)}
+                            {typeof d.kkmNilai === 'number' ? ` · KKM ${d.kkmNilai}` : ''}
+                            {typeof d.hadMukhafadhoh === 'number' && d.hadMukhafadhoh > 0
+                              ? ` · Had ${d.hadMukhafadhoh} ${d.satuanHad || 'bait'}`
+                              : ''}
+                            {d.wajibTaftisan ? ' · Wajib Taftisan' : ''}
                             {d.keterangan ? ` · ${d.keterangan}` : ''}
                           </p>
                         </div>
@@ -2965,6 +3316,33 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {isSuperAdmin && (
+        <BatchUploadModal
+          open={batchUploadOpen}
+          onClose={() => setBatchUploadOpen(false)}
+          spec={LAPORAN_TEMPLATE_SPEC}
+          activePondokId={activePondokId}
+          onValidateRows={(rawRows) =>
+            validateLaporanBatch({
+              rawRows,
+              santriList,
+              dirosahList,
+              pengajarList,
+              taftisanList,
+              existingLaporan: laporanList,
+              staffList,
+              defaultTahunAjaran: akademikConfig?.tahunAjaranAktif || DEFAULT_TAHUN_AJARAN,
+              defaultSemester: akademikConfig?.semesterAktif || DEFAULT_SEMESTER,
+              activePondokId,
+              currentUserUid,
+              currentUserEmail,
+              isAdmin,
+              userJenjangAkses,
+            })
+          }
+        />
       )}
     </div>
   );

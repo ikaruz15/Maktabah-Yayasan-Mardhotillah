@@ -4,7 +4,7 @@
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --font-arabic: "Noto Naskh Arabic", "Amiri", Georgia, serif;
+  --font-arabic: "Noto Naskh Arabic", "Scheherazade New", "Amiri", Georgia, serif;
 }
 
 @layer base {

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { resolveLogoUrl } from '../lib/branding';
 import {
+  averageNumericScores,
   containsArabicText,
   formatTanggalIndonesia,
   getPredikatArab,
@@ -27,6 +28,7 @@ import {
 } from '../lib/raportTemplates';
 import {
   AbsensiSantri,
+  BahasaDokumen,
   DEFAULT_FAVICON_URL,
   DEFAULT_KKM,
   DEFAULT_NAMA_PONDOK,
@@ -35,11 +37,14 @@ import {
   IdentitasPondok,
   JenjangPendidikan,
   LaporanAkademik,
+  NilaiAkhlakMingguan,
   PengaturanAkademikConfig,
+  ProfilTtd,
   RaportAccentColor,
   RaportBlockId,
   RaportPresetId,
   Santri,
+  SetoranMukhafadhoh,
 } from '../types/pesantren';
 
 type PaperSize = 'A4' | 'F4';
@@ -54,6 +59,9 @@ interface RaportPrintViewProps {
   isPreview?: boolean;
   previewBannerText?: string;
   waliKelasName?: string;
+  profilTtdList?: ProfilTtd[];
+  akhlakList?: NilaiAkhlakMingguan[];
+  setoranList?: SetoranMukhafadhoh[];
   onClose?: () => void;
 }
 
@@ -89,6 +97,9 @@ export const RaportPrintView: React.FC<RaportPrintViewProps> = ({
   isPreview = false,
   previewBannerText,
   waliKelasName = '',
+  profilTtdList = [],
+  akhlakList = [],
+  setoranList = [],
   onClose,
 }) => {
   const kkmNilai = akademikConfig?.kkmNilai ?? DEFAULT_KKM;
@@ -105,6 +116,9 @@ export const RaportPrintView: React.FC<RaportPrintViewProps> = ({
   const [presetOverride, setPresetOverride] = useState<RaportPresetId | null>(null);
   const [accentOverride, setAccentOverride] = useState<RaportAccentColor | null>(null);
   const [splitTwoPages, setSplitTwoPages] = useState<boolean>(false);
+  const [bahasa, setBahasa] = useState<BahasaDokumen>('latin');
+  const isArabMode = bahasa === 'arab';
+  const isDwibahasa = bahasa === 'dwibahasa';
 
   const template = useMemo(
     () => ({
@@ -211,6 +225,38 @@ export const RaportPrintView: React.FC<RaportPrintViewProps> = ({
       .slice(0, 2);
   }, [santriReports]);
 
+  const akhlakSemesterSummary = useMemo(() => {
+    if (!activeSantri) return { avg: null as number | null, count: 0, verified: 0 };
+    const rows = akhlakList.filter(
+      (a) =>
+        a.santriId === activeSantri.id &&
+        a.tahunAjaran === tahunAjaran &&
+        a.semester === semester
+    );
+    return {
+      avg: averageNumericScores(rows.map((r) => r.nilaiAkhlak)),
+      count: rows.length,
+      verified: rows.filter(
+        (r) => r.disetujuiWali || r.isLocked || r.statusVerifikasi === 'Dikunci'
+      ).length,
+    };
+  }, [activeSantri, akhlakList, tahunAjaran, semester]);
+
+  const mukhafadhohSummary = useMemo(() => {
+    if (!activeSantri) return { avg: null as number | null, count: 0, verified: 0 };
+    const rows = setoranList.filter(
+      (m) =>
+        m.santriId === activeSantri.id &&
+        m.tahunAjaran === tahunAjaran &&
+        m.semester === semester
+    );
+    return {
+      avg: averageNumericScores(rows.map((r) => r.nilaiProporsional)),
+      count: rows.length,
+      verified: rows.filter((r) => r.disetujuiWali).length,
+    };
+  }, [activeSantri, setoranList, tahunAjaran, semester]);
+
   const logoSrc = resolveLogoUrl(identitas);
   const lockedCount = santriReports.filter(
     (r) => r.isLocked || r.statusVerifikasi === 'Dikunci'
@@ -256,18 +302,35 @@ export const RaportPrintView: React.FC<RaportPrintViewProps> = ({
             </p>
           )}
           <h1
+            dir={isArabMode && identitas.namaPondokArab ? 'rtl' : undefined}
             className={`${
               isRingkas ? 'text-base sm:text-lg' : 'text-lg sm:text-xl'
-            } font-bold uppercase tracking-wide text-slate-900`}
+            } font-bold uppercase tracking-wide text-slate-900 ${
+              isArabMode && identitas.namaPondokArab ? 'font-arabic normal-case' : ''
+            }`}
           >
-            {identitas.namaPondok || DEFAULT_NAMA_PONDOK}
+            {isArabMode && identitas.namaPondokArab
+              ? identitas.namaPondokArab
+              : identitas.namaPondok || DEFAULT_NAMA_PONDOK}
           </h1>
+          {isDwibahasa && identitas.namaPondokArab && (
+            <p dir="rtl" lang="ar" className="font-arabic text-base text-slate-800 leading-relaxed">
+              {identitas.namaPondokArab}
+            </p>
+          )}
           <p className={`${isRingkas ? 'text-[11px]' : 'text-xs'} font-medium ${accent.textPrimary} mt-0.5`}>
-            {labels.judulRaport}
+            {isArabMode ? 'تَقْرِيْرُ نَتَائِجِ التَّعَلُّمِ لِلطَّالِبِ' : labels.judulRaport}
           </p>
-          {identitas.alamatPondok && (
-            <p className={`${isRingkas ? 'text-[10px]' : 'text-[11px]'} text-slate-600 mt-0.5`}>
-              {identitas.alamatPondok}
+          {(identitas.alamatPondok || identitas.alamatPondokArab) && (
+            <p
+              dir={isArabMode && identitas.alamatPondokArab ? 'rtl' : undefined}
+              className={`${isRingkas ? 'text-[10px]' : 'text-[11px]'} text-slate-600 mt-0.5 ${
+                isArabMode && identitas.alamatPondokArab ? 'font-arabic' : ''
+              }`}
+            >
+              {isArabMode && identitas.alamatPondokArab
+                ? identitas.alamatPondokArab
+                : identitas.alamatPondok}
             </p>
           )}
         </div>
@@ -310,8 +373,25 @@ export const RaportPrintView: React.FC<RaportPrintViewProps> = ({
           } ${isKlasik ? `border ${accent.borderSoft} bg-white/85 rounded` : 'bg-slate-50/80 border border-slate-200 rounded-lg'}`}
         >
           <div className="flex justify-between gap-2">
-            <span className="text-slate-500">Nama Santri</span>
-            <span className="font-semibold text-slate-900 text-right">{activeSantri.namaLengkap}</span>
+            <span className="text-slate-500">
+              {isArabMode ? 'اِسْمُ الطَّالِبِ' : 'Nama Santri'}
+            </span>
+            <span className="font-semibold text-slate-900 text-right">
+              {isArabMode && activeSantri.namaArab ? (
+                <span dir="rtl" lang="ar" className="font-arabic text-base">
+                  {activeSantri.namaArab}
+                </span>
+              ) : (
+                <>
+                  {activeSantri.namaLengkap}
+                  {isDwibahasa && activeSantri.namaArab && (
+                    <span dir="rtl" lang="ar" className="font-arabic text-sm text-slate-700 block">
+                      {activeSantri.namaArab}
+                    </span>
+                  )}
+                </>
+              )}
+            </span>
           </div>
           <div className="flex justify-between gap-2">
             <span className="text-slate-500">Tahun Ajaran / Semester</span>
@@ -608,6 +688,64 @@ export const RaportPrintView: React.FC<RaportPrintViewProps> = ({
               Total tercatat: {absensiSummary.total} sesi kehadiran.
             </p>
           </div>
+
+          {(akhlakSemesterSummary.count > 0 || mukhafadhohSummary.count > 0) && (
+            <div
+              className={`sm:col-span-2 grid grid-cols-1 ${
+                akhlakSemesterSummary.count > 0 && mukhafadhohSummary.count > 0
+                  ? 'sm:grid-cols-2'
+                  : ''
+              } gap-3`}
+            >
+              {akhlakSemesterSummary.count > 0 && (
+                <div
+                  className={`border ${isKlasik ? accent.borderSoft : 'border-slate-300'} ${
+                    isKlasik ? 'rounded' : 'rounded-lg'
+                  } p-3 bg-white/90 flex items-center justify-between gap-3`}
+                >
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
+                      {isArabMode ? (
+                        <span dir="rtl" lang="ar" className="font-arabic text-sm">مُعَدَّلُ الأَخْلَاقِ</span>
+                      ) : (
+                        'Akhlak Semester (Rekap Mingguan)'
+                      )}
+                    </p>
+                    <p className="text-[10px] text-slate-500 mt-0.5">
+                      {akhlakSemesterSummary.verified}/{akhlakSemesterSummary.count} pekan terverifikasi Wali Kelas
+                    </p>
+                  </div>
+                  <span className={`text-lg font-bold font-mono tabular-nums ${accent.textPrimary}`}>
+                    {akhlakSemesterSummary.avg ?? '—'}
+                  </span>
+                </div>
+              )}
+
+              {mukhafadhohSummary.count > 0 && (
+                <div
+                  className={`border ${isKlasik ? accent.borderSoft : 'border-slate-300'} ${
+                    isKlasik ? 'rounded' : 'rounded-lg'
+                  } p-3 bg-white/90 flex items-center justify-between gap-3`}
+                >
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
+                      {isArabMode ? (
+                        <span dir="rtl" lang="ar" className="font-arabic text-sm">المُحَافَظَةُ</span>
+                      ) : (
+                        'Mukhafadhoh (Proporsional Had)'
+                      )}
+                    </p>
+                    <p className="text-[10px] text-slate-500 mt-0.5">
+                      {mukhafadhohSummary.count} setoran ({mukhafadhohSummary.verified} disetujui Wali)
+                    </p>
+                  </div>
+                  <span className={`text-lg font-bold font-mono tabular-nums ${accent.textPrimary}`}>
+                    {mukhafadhohSummary.avg ?? '—'}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
         </section>
       );
     }
@@ -654,6 +792,14 @@ export const RaportPrintView: React.FC<RaportPrintViewProps> = ({
           ? 'grid-cols-2'
           : 'grid-cols-3';
 
+    const matchedWaliProfil = profilTtdList.find(
+      (p) =>
+        (santriReports[0]?.pengajarId && p.pengajarId === santriReports[0].pengajarId) ||
+        (waliKelasName && p.namaTampilan.trim().toLowerCase() === waliKelasName.trim().toLowerCase())
+    );
+    const displayWaliName =
+      waliKelasName || matchedWaliProfil?.namaTampilan || santriReports[0]?.pengajarNama || 'Wali Kelas';
+
     return (
       <footer
         key="tandaTangan"
@@ -662,42 +808,94 @@ export const RaportPrintView: React.FC<RaportPrintViewProps> = ({
         } space-y-3`}
       >
         <p className="text-xs text-slate-700 text-right">
-          Ditetapkan pada: <strong>{formatTanggalIndonesia(tanggalRaport)}</strong>
+          {isArabMode ? 'تَارِيْخُ الإِصْدَارِ: ' : 'Ditetapkan pada: '}
+          <strong>{formatTanggalIndonesia(tanggalRaport)}</strong>
         </p>
         <div className={`grid ${gridColsClass} gap-4 text-center text-xs`}>
           {sigCount === 3 && (
-            <div className="space-y-12">
+            <div className="flex flex-col items-center justify-between min-h-[112px]">
               <p className="text-slate-600">
-                Mengetahui,
-                <br />
-                Orang Tua / Wali Santri
+                {isArabMode ? (
+                  <span dir="rtl" lang="ar" className="font-arabic text-sm">وَلِيُّ الطَّالِبِ</span>
+                ) : (
+                  <>
+                    Mengetahui,
+                    <br />
+                    Orang Tua / Wali Santri
+                  </>
+                )}
               </p>
-              <div className="pt-2 border-t border-slate-400 inline-block min-w-[120px]">
-                <p className="font-semibold text-slate-900">{activeSantri.namaWali}</p>
-              </div>
-            </div>
-          )}
-
-          {sigCount >= 2 && (
-            <div className="space-y-12">
-              <p className="text-slate-600">
-                Pembimbing,
-                <br />
-                Wali Kelas
-              </p>
-              <div className="pt-2 border-t border-slate-400 inline-block min-w-[120px]">
+              <div className="pt-1 border-t border-slate-400 inline-block min-w-[120px] mt-12">
                 <p className="font-semibold text-slate-900">
-                  {waliKelasName || santriReports[0]?.pengajarNama || 'Wali Kelas'}
+                  {isArabMode && activeSantri.namaWaliArab ? (
+                    <span dir="rtl" lang="ar" className="font-arabic text-sm">{activeSantri.namaWaliArab}</span>
+                  ) : (
+                    <>
+                      {activeSantri.namaWali}
+                      {isDwibahasa && activeSantri.namaWaliArab && (
+                        <span dir="rtl" lang="ar" className="font-arabic text-xs text-slate-700 block">
+                          {activeSantri.namaWaliArab}
+                        </span>
+                      )}
+                    </>
+                  )}
                 </p>
               </div>
             </div>
           )}
 
-          <div className="relative flex flex-col items-center">
+          {sigCount >= 2 && (
+            <div className="flex flex-col items-center justify-between min-h-[112px]">
+              <p className="text-slate-600">
+                {isArabMode ? (
+                  <span dir="rtl" lang="ar" className="font-arabic text-sm">وَلِيُّ الْفَصْلِ</span>
+                ) : (
+                  <>
+                    Pembimbing,
+                    <br />
+                    Wali Kelas
+                  </>
+                )}
+              </p>
+              <div className="h-14 w-full flex items-center justify-center my-1">
+                {matchedWaliProfil?.ttdDataUrl && (
+                  <SafeImg
+                    src={matchedWaliProfil.ttdDataUrl}
+                    alt="Tanda Tangan Wali Kelas"
+                    className="h-12 max-w-[140px] object-contain"
+                  />
+                )}
+              </div>
+              <div className="pt-1 border-t border-slate-400 inline-block min-w-[120px]">
+                <p className="font-semibold text-slate-900">
+                  {isArabMode && matchedWaliProfil?.namaArab ? (
+                    <span dir="rtl" lang="ar" className="font-arabic text-sm">{matchedWaliProfil.namaArab}</span>
+                  ) : (
+                    <>
+                      {displayWaliName}
+                      {isDwibahasa && matchedWaliProfil?.namaArab && (
+                        <span dir="rtl" lang="ar" className="font-arabic text-xs text-slate-700 block">
+                          {matchedWaliProfil.namaArab}
+                        </span>
+                      )}
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="relative flex flex-col items-center justify-between min-h-[112px]">
             <p className="text-slate-600">
-              Mengesahkan,
-              <br />
-              Pengasuh Pondok
+              {isArabMode ? (
+                <span dir="rtl" lang="ar" className="font-arabic text-sm">خَادِمُ الْمَعْهَدِ</span>
+              ) : (
+                <>
+                  Mengesahkan,
+                  <br />
+                  Pengasuh Pondok
+                </>
+              )}
             </p>
             <div className="relative h-16 w-full flex items-center justify-center my-1">
               {identitas.stempelPondokUrl && (
@@ -717,7 +915,18 @@ export const RaportPrintView: React.FC<RaportPrintViewProps> = ({
             </div>
             <div className="pt-1 border-t border-slate-400 inline-block min-w-[130px]">
               <p className="font-semibold text-slate-900">
-                {identitas.namaPengasuh || 'Pengasuh Pondok Pesantren'}
+                {isArabMode && identitas.namaPengasuhArab ? (
+                  <span dir="rtl" lang="ar" className="font-arabic text-sm">{identitas.namaPengasuhArab}</span>
+                ) : (
+                  <>
+                    {identitas.namaPengasuh || 'Pengasuh Pondok Pesantren'}
+                    {isDwibahasa && identitas.namaPengasuhArab && (
+                      <span dir="rtl" lang="ar" className="font-arabic text-xs text-slate-700 block">
+                        {identitas.namaPengasuhArab}
+                      </span>
+                    )}
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -955,9 +1164,35 @@ export const RaportPrintView: React.FC<RaportPrintViewProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-medium text-slate-500">Aksen:</span>
+          <div className="flex flex-wrap items-center gap-3">
             <div className="inline-flex items-center gap-1.5">
+              <span className="text-[11px] font-medium text-slate-500">Bahasa:</span>
+              <div className="inline-flex gap-1 p-1 bg-slate-100 rounded-lg">
+                {(
+                  [
+                    { id: 'latin', label: 'Latin' },
+                    { id: 'arab', label: 'العربية' },
+                    { id: 'dwibahasa', label: 'Dwibahasa' },
+                  ] as Array<{ id: BahasaDokumen; label: string }>
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setBahasa(opt.id)}
+                    className={`px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      bahasa === opt.id
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="inline-flex items-center gap-1.5">
+              <span className="text-[11px] font-medium text-slate-500">Aksen:</span>
               {(Object.keys(RAPORT_ACCENTS) as RaportAccentColor[]).map((colorKey) => {
                 const pal = RAPORT_ACCENTS[colorKey];
                 const active = template.accentColor === colorKey;

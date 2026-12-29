@@ -48,6 +48,15 @@
           "type": "array",
           "description": "Optional list of classes managed as Wali Kelas (max 10)."
         },
+        "pondokId": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Optional tenant identifier (defaults to 'default' for legacy single-tenant docs)."
+        },
+        "namaArab": {
+          "type": "string",
+          "maxLength": 180
+        },
         "createdBy": {
           "type": "string",
           "minLength": 1,
@@ -81,6 +90,10 @@
           "minLength": 2,
           "maxLength": 120
         },
+        "namaArab": {
+          "type": "string",
+          "maxLength": 180
+        },
         "jenisKelamin": {
           "type": "string",
           "enum": ["Putra", "Putri"]
@@ -103,6 +116,14 @@
           "type": "string",
           "minLength": 2,
           "maxLength": 120
+        },
+        "namaWaliArab": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "pondokId": {
+          "type": "string",
+          "maxLength": 60
         },
         "kontakWali": {
           "type": "string",
@@ -510,6 +531,14 @@
           "type": "string",
           "maxLength": 500
         },
+        "pondokId": { "type": "string", "maxLength": 60 },
+        "dirosahId": { "type": "string", "maxLength": 128 },
+        "periodeKey": { "type": "string", "maxLength": 60 },
+        "isUjianSemester": { "type": "boolean" },
+        "taftisanDocId": { "type": "string", "maxLength": 128 },
+        "disetujuiWali": { "type": "boolean" },
+        "disetujuiWaliBy": { "type": "string", "maxLength": 128 },
+        "disetujuiWaliAt": { "type": "string", "format": "date-time" },
         "sharedWithEmails": {
           "type": "array",
           "description": "Bounded list of authorized staff emails (max 25)."
@@ -659,6 +688,10 @@
           "minLength": 2,
           "maxLength": 120
         },
+        "namaArab": {
+          "type": "string",
+          "maxLength": 180
+        },
         "jenjang": {
           "type": "string",
           "enum": ["Semua", "TPQ", "Madin", "Sekolah"]
@@ -667,6 +700,14 @@
           "type": "string",
           "maxLength": 150
         },
+        "kkmNilai": { "type": "number" },
+        "hadMukhafadhoh": { "type": "number" },
+        "satuanHad": {
+          "type": "string",
+          "enum": ["bait", "ayat", "halaman", "baris", "maqra"]
+        },
+        "wajibTaftisan": { "type": "boolean" },
+        "pondokId": { "type": "string", "maxLength": 60 },
         "sharedWithEmails": {
           "type": "array",
           "description": "Bounded list of authorized staff emails (max 25)."
@@ -725,6 +766,8 @@
           "type": "object",
           "description": "Weighting for harian, pts, pas, and optional praktikHafalan."
         },
+        "pondokId": { "type": "string", "maxLength": 60 },
+        "wajibTaftisanDefault": { "type": "boolean" },
         "updatedBy": {
           "type": "string",
           "minLength": 1,
@@ -760,6 +803,13 @@
           "type": "string",
           "maxLength": 120
         },
+        "namaPondokArab": { "type": "string", "maxLength": 180 },
+        "alamatPondokArab": { "type": "string", "maxLength": 320 },
+        "namaPengasuhArab": { "type": "string", "maxLength": 180 },
+        "defaultScope": { "type": "string", "enum": ["Madin", "TPQ", "Sekolah"] },
+        "enabledScopes": { "type": "array" },
+        "showKalamHarian": { "type": "boolean" },
+        "pondokId": { "type": "string", "maxLength": 60 },
         "logoPondokUrl": {
           "type": "string",
           "maxLength": 120000
@@ -808,6 +858,247 @@
         }
       },
       "required": ["namaPondok", "logoDataUrl", "updatedBy", "updatedAt"]
+    },
+    "KalamHikmah": {
+      "title": "KalamHikmah",
+      "description": "Daily wisdom quotes shown on Dashboard after staff login only (no public read).",
+      "type": "object",
+      "properties": {
+        "teksArab": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "teksLatin": { "type": "string", "maxLength": 500 },
+        "terjemah": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "sumber": { "type": "string", "maxLength": 160 },
+        "aktif": { "type": "boolean" },
+        "urutan": { "type": "number" },
+        "pondokId": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["teksArab", "terjemah", "aktif", "pondokId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ProfilTtd": {
+      "title": "ProfilTtd",
+      "description": "Upload-once digital signature profile for Wali Kelas & Asatidz, separated from /admins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "namaTampilan": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "namaArab": { "type": "string", "maxLength": 180 },
+        "jabatan": { "type": "string", "maxLength": 80 },
+        "pengajarId": { "type": "string", "maxLength": 128 },
+        "ttdDataUrl": { "type": "string", "maxLength": 80000 },
+        "pondokId": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "namaTampilan", "ttdDataUrl", "pondokId", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "TaftisanKitab": {
+      "title": "TaftisanKitab",
+      "description": "Kitab inspection score prerequisite for semester exam reports (schema stub ready for Tahap 2).",
+      "type": "object",
+      "properties": {
+        "santriId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "santriNama": { "type": "string", "maxLength": 120 },
+        "dirosahId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dirosahNama": { "type": "string", "maxLength": 120 },
+        "jenjang": { "type": "string", "enum": ["TPQ", "Madin", "Sekolah"] },
+        "kelasMarhalah": { "type": "string", "maxLength": 60 },
+        "periodeKey": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "nilaiTaftisan": { "type": "number" },
+        "statusKitab": { "type": "string", "enum": ["Lengkap", "Sebagian", "Belum"] },
+        "catatan": { "type": "string", "maxLength": 250 },
+        "pondokId": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["santriId", "dirosahId", "periodeKey", "nilaiTaftisan", "pondokId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "NilaiAkhlakMingguan": {
+      "title": "NilaiAkhlakMingguan",
+      "description": "Weekly akhlak scoring per dirosah rolled up into monthly & semester averages with Wali Kelas verification.",
+      "type": "object",
+      "properties": {
+        "santriId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "santriNama": { "type": "string", "maxLength": 120 },
+        "dirosahId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dirosahNama": { "type": "string", "maxLength": 120 },
+        "jenjang": { "type": "string", "enum": ["TPQ", "Madin", "Sekolah"] },
+        "kelasMarhalah": { "type": "string", "maxLength": 60 },
+        "bulan": { "type": "string", "pattern": "^\\d{4}-\\d{2}$" },
+        "mingguKe": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "tahunAjaran": { "type": "string", "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "nilaiAkhlak": { "type": "number", "minimum": 0, "maximum": 100 },
+        "catatan": { "type": "string", "maxLength": 250 },
+        "statusVerifikasi": { "type": "string", "enum": ["Draf", "Diajukan", "Dikunci"] },
+        "disetujuiWali": { "type": "boolean" },
+        "disetujuiWaliBy": { "type": "string", "maxLength": 128 },
+        "disetujuiWaliAt": { "type": "string", "format": "date-time" },
+        "isLocked": { "type": "boolean" },
+        "lockedBy": { "type": "string", "maxLength": 128 },
+        "lockedAt": { "type": "string", "format": "date-time" },
+        "catatanWaliKelas": { "type": "string", "maxLength": 500 },
+        "pondokId": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["santriId", "dirosahId", "jenjang", "kelasMarhalah", "bulan", "mingguKe", "tahunAjaran", "semester", "nilaiAkhlak", "pondokId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SetoranMukhafadhoh": {
+      "title": "SetoranMukhafadhoh",
+      "description": "Memorization submission logs scored proportionally against target had/batasan.",
+      "type": "object",
+      "properties": {
+        "santriId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "santriNama": { "type": "string", "maxLength": 120 },
+        "dirosahId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dirosahNama": { "type": "string", "maxLength": 120 },
+        "jenjang": { "type": "string", "enum": ["TPQ", "Madin", "Sekolah"] },
+        "kelasMarhalah": { "type": "string", "maxLength": 60 },
+        "tanggalSetoran": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "tahunAjaran": { "type": "string", "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "namaKitab": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "namaKitabArab": { "type": "string", "maxLength": 180 },
+        "rentangMateri": { "type": "string", "maxLength": 120 },
+        "capaianHad": { "type": "number", "minimum": 0, "maximum": 10000 },
+        "targetHad": { "type": "number", "minimum": 1, "maximum": 10000 },
+        "satuanHad": { "type": "string", "enum": ["bait", "ayat", "halaman", "baris", "maqra"] },
+        "nilaiProporsional": { "type": "number", "minimum": 0, "maximum": 100 },
+        "kualitasKelancaran": { "type": "string", "enum": ["Mumtaz", "Jayyid Jiddan", "Jayyid", "Maqbul", "Perlu Mengulang"] },
+        "catatan": { "type": "string", "maxLength": 250 },
+        "disetujuiWali": { "type": "boolean" },
+        "disetujuiWaliBy": { "type": "string", "maxLength": 128 },
+        "disetujuiWaliAt": { "type": "string", "format": "date-time" },
+        "pondokId": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["santriId", "dirosahId", "jenjang", "kelasMarhalah", "tanggalSetoran", "tahunAjaran", "semester", "namaKitab", "capaianHad", "targetHad", "satuanHad", "nilaiProporsional", "pondokId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Syahadah": {
+      "title": "Syahadah",
+      "description": "Certificate / ijazah records with Draft/Menyusul barcode verification placeholder and digital TTD integration.",
+      "type": "object",
+      "properties": {
+        "santriId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "santriNama": { "type": "string", "maxLength": 120 },
+        "santriNamaArab": { "type": "string", "maxLength": 180 },
+        "jenjang": { "type": "string", "enum": ["TPQ", "Madin", "Sekolah"] },
+        "kelasMarhalah": { "type": "string", "maxLength": 60 },
+        "jenisSyahadah": { "type": "string", "enum": ["Imrithi", "Alfiyah", "Al-Qur'an", "Madin", "Custom"] },
+        "judulDokumen": { "type": "string", "maxLength": 140 },
+        "judulDokumenArab": { "type": "string", "maxLength": 200 },
+        "nomorSyahadah": { "type": "string", "maxLength": 60 },
+        "tanggalTerbit": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "keteranganCapaian": { "type": "string", "maxLength": 400 },
+        "predikat": { "type": "string", "enum": ["Mumtaz", "Jayyid Jiddan", "Jayyid", "Maqbul", "Perlu Bimbingan"] },
+        "nilaiAkhir": { "type": "number", "minimum": 0, "maximum": 100 },
+        "statusDokumen": { "type": "string", "enum": ["Draft", "Terbit", "Dicabut"] },
+        "statusBarcode": { "type": "string", "enum": ["Draft/Menyusul", "Aktif"] },
+        "kodeVerifikasi": { "type": "string", "maxLength": 64 },
+        "penandatanganUid": { "type": "string", "maxLength": 128 },
+        "penandatanganNama": { "type": "string", "maxLength": 120 },
+        "penandatanganNamaArab": { "type": "string", "maxLength": 180 },
+        "penandatanganJabatan": { "type": "string", "maxLength": 80 },
+        "ttdFallbackManual": { "type": "boolean" },
+        "permohonanAlumniId": { "type": "string", "maxLength": 128 },
+        "pondokId": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["santriId", "santriNama", "jenisSyahadah", "judulDokumen", "nomorSyahadah", "tanggalTerbit", "statusDokumen", "statusBarcode", "kodeVerifikasi", "pondokId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PermohonanSyahadahAlumni": {
+      "title": "PermohonanSyahadahAlumni",
+      "description": "Incidental alumni syahadah request & tracking queue separate from active santri.",
+      "type": "object",
+      "properties": {
+        "santriId": { "type": "string", "maxLength": 128 },
+        "nis": { "type": "string", "maxLength": 32 },
+        "namaAlumni": { "type": "string", "maxLength": 120 },
+        "namaAlumniArab": { "type": "string", "maxLength": 180 },
+        "tahunLulus": { "type": "string", "maxLength": 12 },
+        "kontakPemohon": { "type": "string", "maxLength": 40 },
+        "jenisSyahadah": { "type": "string", "enum": ["Imrithi", "Alfiyah", "Al-Qur'an", "Madin", "Custom"] },
+        "alasanPermohonan": { "type": "string", "maxLength": 350 },
+        "tanggalPengajuan": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "statusPermohonan": { "type": "string", "enum": ["Antrean", "Verifikasi", "Ditolak", "Terbit"] },
+        "catatanAdmin": { "type": "string", "maxLength": 350 },
+        "syahadahId": { "type": "string", "maxLength": 128 },
+        "nomorSyahadah": { "type": "string", "maxLength": 60 },
+        "processedBy": { "type": "string", "maxLength": 128 },
+        "processedAt": { "type": "string", "format": "date-time" },
+        "pondokId": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["namaAlumni", "jenisSyahadah", "tanggalPengajuan", "statusPermohonan", "pondokId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "TemplateSoal": {
+      "title": "TemplateSoal",
+      "description": "Flexible admin-managed exam/question templates with configurable sections (PG/Essay counts & weights).",
+      "type": "object",
+      "properties": {
+        "kode": { "type": "string", "maxLength": 40 },
+        "nama": { "type": "string", "maxLength": 100 },
+        "namaArab": { "type": "string", "maxLength": 160 },
+        "deskripsi": { "type": "string", "maxLength": 300 },
+        "jenjang": { "type": "string", "enum": ["Semua", "TPQ", "Madin", "Sekolah"] },
+        "sections": { "type": "array", "description": "Array of { tipe: 'pg'|'essay', label, labelArab?, jumlahSoal, bobotPerSoal }." },
+        "totalSoal": { "type": "integer", "minimum": 1, "maximum": 200 },
+        "totalPoin": { "type": "number", "minimum": 1, "maximum": 1000 },
+        "aktif": { "type": "boolean" },
+        "isSystemPreset": { "type": "boolean" },
+        "pondokId": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["kode", "nama", "sections", "totalSoal", "totalPoin", "aktif", "pondokId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "BankSoal": {
+      "title": "BankSoal",
+      "description": "Ready-to-print question sets per dirosah with RTL Arabic/Latin/Bilingual support and preset validation.",
+      "type": "object",
+      "properties": {
+        "judul": { "type": "string", "maxLength": 140 },
+        "judulArab": { "type": "string", "maxLength": 200 },
+        "dirosahId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dirosahNama": { "type": "string", "maxLength": 120 },
+        "dirosahNamaArab": { "type": "string", "maxLength": 180 },
+        "jenjang": { "type": "string", "enum": ["TPQ", "Madin", "Sekolah"] },
+        "kelasMarhalah": { "type": "string", "maxLength": 60 },
+        "tahunAjaran": { "type": "string", "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "jenisUjian": { "type": "string", "enum": ["UTS", "UAS", "Taftisan", "Harian", "Custom"] },
+        "tanggalUjian": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "durasiMenit": { "type": "integer", "minimum": 5, "maximum": 300 },
+        "petunjuk": { "type": "string", "maxLength": 500 },
+        "petunjukArab": { "type": "string", "maxLength": 600 },
+        "templateId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "templateNama": { "type": "string", "maxLength": 100 },
+        "bahasaDokumen": { "type": "string", "enum": ["latin", "arab", "dwibahasa"] },
+        "butirSoal": { "type": "array", "description": "Bounded list of question items (1..100)." },
+        "jumlahPg": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "jumlahEssay": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "totalSoal": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "totalPoin": { "type": "number", "minimum": 1, "maximum": 1000 },
+        "statusDokumen": { "type": "string", "enum": ["Draft", "Siap Cetak", "Final"] },
+        "pondokId": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["judul", "dirosahId", "dirosahNama", "jenjang", "kelasMarhalah", "tahunAjaran", "semester", "jenisUjian", "templateId", "templateNama", "bahasaDokumen", "butirSoal", "jumlahPg", "jumlahEssay", "totalSoal", "totalPoin", "statusDokumen", "pondokId", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -846,6 +1137,42 @@
     "/pengaturan/{settingId}": {
       "schema": { "$ref": "#/entities/PengaturanAkademik" },
       "description": "Pesantren-wide academic settings including adjustable KKM threshold."
+    },
+    "/kalamHikmah/{kalamId}": {
+      "schema": { "$ref": "#/entities/KalamHikmah" },
+      "description": "Daily wisdom quotes for post-login Dashboard only."
+    },
+    "/profilTtd/{uid}": {
+      "schema": { "$ref": "#/entities/ProfilTtd" },
+      "description": "Upload-once digital signature images for Wali Kelas and staff."
+    },
+    "/taftisanKitab/{taftisanId}": {
+      "schema": { "$ref": "#/entities/TaftisanKitab" },
+      "description": "Kitab inspection records required before semester exam reporting. Deterministic ID: <periodeKey>_<dirosahId>_<santriId>."
+    },
+    "/nilaiAkhlakMingguan/{akhlakId}": {
+      "schema": { "$ref": "#/entities/NilaiAkhlakMingguan" },
+      "description": "Weekly akhlak scoring per dirosah. Deterministic ID: <bulan>_M<mingguKe>_<dirosahId>_<santriId>."
+    },
+    "/setoranMukhafadhoh/{setoranId}": {
+      "schema": { "$ref": "#/entities/SetoranMukhafadhoh" },
+      "description": "Memorization submission logs with proportional had-based scoring."
+    },
+    "/syahadah/{syahadahId}": {
+      "schema": { "$ref": "#/entities/Syahadah" },
+      "description": "Syahadah / ijazah certificates with Draft/Menyusul barcode placeholder."
+    },
+    "/permohonanSyahadahAlumni/{permohonanId}": {
+      "schema": { "$ref": "#/entities/PermohonanSyahadahAlumni" },
+      "description": "Incidental alumni syahadah request & tracking queue."
+    },
+    "/templateSoal/{templateId}": {
+      "schema": { "$ref": "#/entities/TemplateSoal" },
+      "description": "Admin-managed flexible exam/question template presets."
+    },
+    "/bankSoal/{soalId}": {
+      "schema": { "$ref": "#/entities/BankSoal" },
+      "description": "Ready-to-print question sets per dirosah with RTL Arabic/Latin/Bilingual support."
     }
   }
 }

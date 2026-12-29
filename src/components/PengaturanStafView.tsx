@@ -51,6 +51,8 @@ import {
   DEFAULT_FAVICON_URL,
   DEFAULT_KKM,
   DEFAULT_NAMA_PONDOK,
+  DEFAULT_PONDOK_ID,
+  DEFAULT_SCOPE,
   DEFAULT_SEMESTER,
   DEFAULT_TAHUN_AJARAN,
   DirektoriPengajar,
@@ -58,10 +60,13 @@ import {
   FIELD_LIMITS,
   IdentitasPondok,
   JenjangAkses,
+  JenjangPendidikan,
+  KalamHikmah,
   LaporanAkademik,
   Pengajar,
   PengaturanAkademikConfig,
   PenggajianPengajar,
+  ProfilTtd,
   RaportTemplateConfig,
   Santri,
   SemesterAktif,
@@ -69,6 +74,8 @@ import {
   StaffRole,
 } from '../types/pesantren';
 import { AssetSlotInput } from './AssetSlotInput';
+import { KalamHikmahManager } from './KalamHikmahManager';
+import { ProfilTtdCard } from './ProfilTtdCard';
 import { RaportPrintView } from './RaportPrintView';
 import { RaportTemplateEditor } from './RaportTemplateEditor';
 
@@ -86,6 +93,10 @@ interface PengaturanStafViewProps {
   laporanList: LaporanAkademik[];
   penggajianList: PenggajianPengajar[];
   dirosahList: DirosahItem[];
+  staffDoc?: StaffAdmin | null;
+  kalamList?: KalamHikmah[];
+  currentUserProfilTtd?: ProfilTtd | null;
+  pondokId?: string;
 }
 
 export const PengaturanStafView: React.FC<PengaturanStafViewProps> = ({
@@ -102,6 +113,10 @@ export const PengaturanStafView: React.FC<PengaturanStafViewProps> = ({
   laporanList,
   penggajianList,
   dirosahList,
+  staffDoc = null,
+  kalamList = [],
+  currentUserProfilTtd = null,
+  pondokId = DEFAULT_PONDOK_ID,
 }) => {
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -130,6 +145,20 @@ export const PengaturanStafView: React.FC<PengaturanStafViewProps> = ({
   const [namaPondokDraft, setNamaPondokDraft] = useState(identitas.namaPondok);
   const [alamatPondokDraft, setAlamatPondokDraft] = useState(identitas.alamatPondok || '');
   const [namaPengasuhDraft, setNamaPengasuhDraft] = useState(identitas.namaPengasuh || '');
+  const [namaPondokArabDraft, setNamaPondokArabDraft] = useState(identitas.namaPondokArab || '');
+  const [alamatPondokArabDraft, setAlamatPondokArabDraft] = useState(identitas.alamatPondokArab || '');
+  const [namaPengasuhArabDraft, setNamaPengasuhArabDraft] = useState(identitas.namaPengasuhArab || '');
+  const [defaultScopeDraft, setDefaultScopeDraft] = useState<JenjangPendidikan>(
+    identitas.defaultScope || DEFAULT_SCOPE
+  );
+  const [enabledScopesDraft, setEnabledScopesDraft] = useState<JenjangPendidikan[]>(
+    identitas.enabledScopes && identitas.enabledScopes.length > 0
+      ? identitas.enabledScopes
+      : ['Madin', 'TPQ', 'Sekolah']
+  );
+  const [showKalamDraft, setShowKalamDraft] = useState<boolean>(
+    identitas.showKalamHarian !== false
+  );
   const [logoPondokDraft, setLogoPondokDraft] = useState(
     identitas.logoPondokUrl || identitas.logoDataUrl || ''
   );
@@ -171,6 +200,16 @@ export const PengaturanStafView: React.FC<PengaturanStafViewProps> = ({
     setNamaPondokDraft(identitas.namaPondok);
     setAlamatPondokDraft(identitas.alamatPondok || '');
     setNamaPengasuhDraft(identitas.namaPengasuh || '');
+    setNamaPondokArabDraft(identitas.namaPondokArab || '');
+    setAlamatPondokArabDraft(identitas.alamatPondokArab || '');
+    setNamaPengasuhArabDraft(identitas.namaPengasuhArab || '');
+    setDefaultScopeDraft(identitas.defaultScope || DEFAULT_SCOPE);
+    setEnabledScopesDraft(
+      identitas.enabledScopes && identitas.enabledScopes.length > 0
+        ? identitas.enabledScopes
+        : ['Madin', 'TPQ', 'Sekolah']
+    );
+    setShowKalamDraft(identitas.showKalamHarian !== false);
     setLogoPondokDraft(identitas.logoPondokUrl || identitas.logoDataUrl || '');
     setBannerKopDraft(identitas.bannerKopUrl || '');
     setTtdPengasuhDraft(identitas.ttdPengasuhUrl || '');
@@ -197,6 +236,12 @@ export const PengaturanStafView: React.FC<PengaturanStafViewProps> = ({
       logoPondokUrl: logoPondokDraft.length <= ASSET_MAX_LENGTH.logoPondokUrl ? logoPondokDraft : '',
       alamatPondok: alamatPondokDraft.trim().slice(0, FIELD_LIMITS.ALAMAT_PONDOK_MAX),
       namaPengasuh: namaPengasuhDraft.trim().slice(0, FIELD_LIMITS.NAMA_MAX),
+      namaPondokArab: namaPondokArabDraft.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
+      alamatPondokArab: alamatPondokArabDraft.trim().slice(0, FIELD_LIMITS.ARAB_ALAMAT_MAX),
+      namaPengasuhArab: namaPengasuhArabDraft.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
+      defaultScope: defaultScopeDraft,
+      enabledScopes: enabledScopesDraft,
+      showKalamHarian: showKalamDraft,
       bannerKopUrl: bannerKopDraft,
       ttdPengasuhUrl: ttdPengasuhDraft,
       stempelPondokUrl: stempelPondokDraft,
@@ -210,6 +255,12 @@ export const PengaturanStafView: React.FC<PengaturanStafViewProps> = ({
       namaPondokDraft,
       alamatPondokDraft,
       namaPengasuhDraft,
+      namaPondokArabDraft,
+      alamatPondokArabDraft,
+      namaPengasuhArabDraft,
+      defaultScopeDraft,
+      enabledScopesDraft,
+      showKalamDraft,
       logoPondokDraft,
       bannerKopDraft,
       ttdPengasuhDraft,
@@ -268,6 +319,14 @@ export const PengaturanStafView: React.FC<PengaturanStafViewProps> = ({
         logoPondokUrl: modernLogo,
         alamatPondok: alamatPondokDraft.trim().slice(0, FIELD_LIMITS.ALAMAT_PONDOK_MAX),
         namaPengasuh: namaPengasuhDraft.trim().slice(0, FIELD_LIMITS.NAMA_MAX),
+        namaPondokArab: namaPondokArabDraft.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
+        alamatPondokArab: alamatPondokArabDraft.trim().slice(0, FIELD_LIMITS.ARAB_ALAMAT_MAX),
+        namaPengasuhArab: namaPengasuhArabDraft.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
+        defaultScope: defaultScopeDraft,
+        enabledScopes:
+          enabledScopesDraft.length > 0 ? enabledScopesDraft : ['Madin'],
+        showKalamHarian: showKalamDraft,
+        pondokId: pondokId || DEFAULT_PONDOK_ID,
         bannerKopUrl: bannerKopDraft,
         ttdPengasuhUrl: ttdPengasuhDraft,
         stempelPondokUrl: stempelPondokDraft,
@@ -830,6 +889,117 @@ export const PengaturanStafView: React.FC<PengaturanStafViewProps> = ({
               placeholder="Jl. Pesantren No. 1, Kec. ..."
               className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
             />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Nama Pondok (Arab — Opsional)
+            </label>
+            <input
+              type="text"
+              dir="rtl"
+              lang="ar"
+              maxLength={FIELD_LIMITS.ARAB_NAMA_MAX}
+              value={namaPondokArabDraft}
+              onChange={(e) => setNamaPondokArabDraft(e.target.value)}
+              placeholder="المعهد الإسلامي دار الحكمة"
+              className="w-full px-3 py-2 text-sm font-arabic border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Nama Pengasuh (Arab — Opsional)
+            </label>
+            <input
+              type="text"
+              dir="rtl"
+              lang="ar"
+              maxLength={FIELD_LIMITS.ARAB_NAMA_MAX}
+              value={namaPengasuhArabDraft}
+              onChange={(e) => setNamaPengasuhArabDraft(e.target.value)}
+              placeholder="الشيخ عبد الله فقيه"
+              className="w-full px-3 py-2 text-sm font-arabic border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Alamat Pondok (Arab — Opsional)
+            </label>
+            <input
+              type="text"
+              dir="rtl"
+              lang="ar"
+              maxLength={FIELD_LIMITS.ARAB_ALAMAT_MAX}
+              value={alamatPondokArabDraft}
+              onChange={(e) => setAlamatPondokArabDraft(e.target.value)}
+              placeholder="شارع المعهد رقم ١"
+              className="w-full px-3 py-2 text-sm font-arabic border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+            />
+          </div>
+        </div>
+
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Lingkup Pendidikan Default
+            </label>
+            <select
+              value={defaultScopeDraft}
+              onChange={(e) => {
+                const next = e.target.value as JenjangPendidikan;
+                setDefaultScopeDraft(next);
+                setEnabledScopesDraft((prev) =>
+                  prev.includes(next) ? prev : [...prev, next]
+                );
+              }}
+              className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
+            >
+              <option value="Madin">Madin (Default Utama)</option>
+              <option value="TPQ">TPQ & Qur&apos;an</option>
+              <option value="Sekolah">Sekolah Formal</option>
+            </select>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-slate-700 mb-1.5">
+              Lingkup Aktif di Switcher Navigasi
+            </p>
+            <div className="flex flex-wrap gap-3">
+              {(['Madin', 'TPQ', 'Sekolah'] as JenjangPendidikan[]).map((sc) => {
+                const checked = enabledScopesDraft.includes(sc);
+                return (
+                  <label key={sc} className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => {
+                        setEnabledScopesDraft((prev) => {
+                          if (prev.includes(sc)) {
+                            const next = prev.filter((x) => x !== sc);
+                            return next.length > 0 ? next : prev;
+                          }
+                          return [...prev, sc];
+                        });
+                      }}
+                      className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                    />
+                    {sc === 'TPQ' ? "TPQ & Qur'an" : sc}
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+          <div className="flex items-start md:pt-5">
+            <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showKalamDraft}
+                onChange={(e) => setShowKalamDraft(e.target.checked)}
+                className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+              />
+              Tampilkan Kalam Hikmah Harian di Dashboard (setelah login)
+            </label>
           </div>
         </div>
 
@@ -1440,6 +1610,21 @@ export const PengaturanStafView: React.FC<PengaturanStafViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Upload-once Digital Signature (stored separately in /profilTtd/{uid}) */}
+      <ProfilTtdCard
+        currentUserUid={currentUserUid}
+        staffDoc={staffDoc}
+        existingProfil={currentUserProfilTtd}
+        pondokId={pondokId}
+      />
+
+      {/* Kalam Hikmah Harian CRUD (Admin/Muassis only, post-login Dashboard) */}
+      <KalamHikmahManager
+        kalamList={kalamList}
+        currentUserUid={currentUserUid}
+        pondokId={pondokId}
+      />
     </div>
   );
 };

@@ -235,3 +235,87 @@ export function getPredikatArab(predikat: PredikatAkademik): string {
       return 'يَحْتَاجُ إِلَى إِرْشَادٍ';
   }
 }
+
+export function normalizePeriodKey(periode: string): string {
+  return (periode || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+}
+
+export function getEffectiveKkmForDirosah(
+  dirosah?: { kkmNilai?: number } | null,
+  fallbackKkm = 60
+): number {
+  const custom = dirosah?.kkmNilai;
+  if (typeof custom === 'number' && !Number.isNaN(custom) && custom >= 0 && custom <= 100) {
+    return custom;
+  }
+  return fallbackKkm;
+}
+
+export function buildTaftisanDocId(
+  periodeKey: string,
+  dirosahId: string,
+  santriId: string
+): string {
+  const cleanPeriode = normalizePeriodKey(periodeKey);
+  const cleanDirosah = (dirosahId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  const cleanSantri = (santriId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!cleanPeriode || !cleanDirosah || !cleanSantri) return '';
+  return `${cleanPeriode}_${cleanDirosah}_${cleanSantri}`;
+}
+
+export function isValidTaftisanNumericScore(val: unknown): val is number {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= 100;
+}
+
+export function getTaftisanControlStatus(params: {
+  hasTaftisanScore: boolean;
+  hasExamScore: boolean;
+  isVerifiedOrLocked: boolean;
+}): 'belum_taftisan' | 'siap_ujian' | 'selesai_terverifikasi' {
+  if (params.hasExamScore && params.isVerifiedOrLocked) {
+    return 'selesai_terverifikasi';
+  }
+  if (params.hasTaftisanScore) {
+    return 'siap_ujian';
+  }
+  return 'belum_taftisan';
+}
+
+export function buildAkhlakMingguanDocId(
+  bulan: string,
+  mingguKe: number,
+  dirosahId: string,
+  santriId: string
+): string {
+  const cleanBulan = (bulan || '').trim();
+  const wk = Math.round(Number(mingguKe));
+  const cleanDirosah = (dirosahId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  const cleanSantri = (santriId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!/^\d{4}-\d{2}$/.test(cleanBulan) || wk < 1 || wk > 5 || !cleanDirosah || !cleanSantri) {
+    return '';
+  }
+  return `${cleanBulan}_M${wk}_${cleanDirosah}_${cleanSantri}`;
+}
+
+export function hitungNilaiMukhafadhoh(
+  capaianHad: number,
+  targetHad: number
+): number {
+  const c = Number(capaianHad);
+  const t = Number(targetHad);
+  if (!Number.isFinite(c) || !Number.isFinite(t) || t <= 0 || c < 0) return 0;
+  return Math.min(100, Math.round((c / t) * 100));
+}
+
+export function averageNumericScores(values: number[]): number | null {
+  const valid = values.filter((v) => Number.isFinite(v));
+  if (valid.length === 0) return null;
+  const sum = valid.reduce((acc, v) => acc + v, 0);
+  return Math.round(sum / valid.length);
+}
+

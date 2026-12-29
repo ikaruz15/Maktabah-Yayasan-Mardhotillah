@@ -10,6 +10,7 @@ import {
   AlertTriangle,
   Download,
   Edit3,
+  FileSpreadsheet,
   Layers,
   Plus,
   RotateCcw,
@@ -18,6 +19,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { BatchUploadModal } from './BatchUploadModal';
+import { SANTRI_TEMPLATE_SPEC, validateSantriBatch } from '../lib/batchImport';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   downloadCSV,
@@ -57,6 +60,7 @@ interface SantriViewProps {
   kelasPerJenjang?: KelasPerJenjangMap;
   currentUserUid: string;
   currentUserEmail: string;
+  activePondokId?: string;
   isAdmin: boolean;
   userJenjangAkses: JenjangAkses;
   onAddLaporanForSantri: (santriId: string) => void;
@@ -65,11 +69,13 @@ interface SantriViewProps {
 interface SantriFormState {
   nis: string;
   namaLengkap: string;
+  namaArab: string;
   jenisKelamin: JenisKelamin;
   jenjang: JenjangPendidikan;
   kelasMarhalah: string;
   asrama: string;
   namaWali: string;
+  namaWaliArab: string;
   kontakWali: string;
   status: StatusSantri;
   alasanDikeluarkan: string;
@@ -87,6 +93,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
   kelasPerJenjang,
   currentUserUid,
   currentUserEmail,
+  activePondokId = 'default',
   isAdmin,
   userJenjangAkses,
   onAddLaporanForSantri,
@@ -101,11 +108,13 @@ export const SantriView: React.FC<SantriViewProps> = ({
     return {
       nis: '',
       namaLengkap: '',
+      namaArab: '',
       jenisKelamin: 'Putra',
       jenjang: defaultJenjang,
       kelasMarhalah: firstKelas,
       asrama: JENJANG_RUBRICS[defaultJenjang].defaultAsrama,
       namaWali: '',
+      namaWaliArab: '',
       kontakWali: '',
       status: 'Menetap',
       alasanDikeluarkan: '',
@@ -138,6 +147,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
   const [savingKelas, setSavingKelas] = useState(false);
 
   const [selectedSantri, setSelectedSantri] = useState<Santri | null>(null);
+  const [batchUploadOpen, setBatchUploadOpen] = useState(false);
 
   const scopedSantri = useMemo(() => {
     if (userJenjangAkses === 'Semua') return santriList;
@@ -249,11 +259,13 @@ export const SantriView: React.FC<SantriViewProps> = ({
     setForm({
       nis: santri.nis,
       namaLengkap: santri.namaLengkap,
+      namaArab: santri.namaArab || '',
       jenisKelamin: santri.jenisKelamin,
       jenjang: santri.jenjang || 'Madin',
       kelasMarhalah: santri.kelasMarhalah,
       asrama: santri.asrama,
       namaWali: santri.namaWali,
+      namaWaliArab: santri.namaWaliArab || '',
       kontakWali: santri.kontakWali,
       status: santri.status,
       alasanDikeluarkan: santri.alasanDikeluarkan || '',
@@ -374,11 +386,13 @@ export const SantriView: React.FC<SantriViewProps> = ({
         try {
           await updateDoc(doc(db, 'santri', editingSantri.id), {
             namaLengkap: namaLengkap.slice(0, FIELD_LIMITS.NAMA_MAX),
+            namaArab: form.namaArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
             jenisKelamin: form.jenisKelamin,
             jenjang: effectiveJenjang,
             kelasMarhalah: kelasMarhalah.slice(0, FIELD_LIMITS.KELAS_MAX),
             asrama: asrama.slice(0, FIELD_LIMITS.ASRAMA_MAX),
             namaWali: namaWali.slice(0, FIELD_LIMITS.NAMA_MAX),
+            namaWaliArab: form.namaWaliArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
             kontakWali: kontakWali.slice(0, FIELD_LIMITS.KONTAK_MAX),
             status: form.status,
             daftarMerah: isDikeluarkan,
@@ -399,11 +413,13 @@ export const SantriView: React.FC<SantriViewProps> = ({
           await setDoc(doc(db, 'santri', docId), {
             nis: nis.slice(0, FIELD_LIMITS.NIS_MAX),
             namaLengkap: namaLengkap.slice(0, FIELD_LIMITS.NAMA_MAX),
+            namaArab: form.namaArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
             jenisKelamin: form.jenisKelamin,
             jenjang: effectiveJenjang,
             kelasMarhalah: kelasMarhalah.slice(0, FIELD_LIMITS.KELAS_MAX),
             asrama: asrama.slice(0, FIELD_LIMITS.ASRAMA_MAX),
             namaWali: namaWali.slice(0, FIELD_LIMITS.NAMA_MAX),
+            namaWaliArab: form.namaWaliArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
             kontakWali: kontakWali.slice(0, FIELD_LIMITS.KONTAK_MAX),
             status: form.status,
             daftarMerah: isDikeluarkan,
@@ -506,6 +522,16 @@ export const SantriView: React.FC<SantriViewProps> = ({
             >
               <Layers className="w-4 h-4" />
               Kelola Kelas
+            </button>
+          )}
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setBatchUploadOpen(true)}
+              className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 sm:py-2 text-sm font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              Batch Upload
             </button>
           )}
           <button
@@ -1198,18 +1224,35 @@ export const SantriView: React.FC<SantriViewProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Nama Lengkap Santri
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={form.namaLengkap}
-                  onChange={(e) => setForm({ ...form, namaLengkap: e.target.value })}
-                  placeholder="Nama lengkap sesuai akta"
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Nama Lengkap Santri (Latin)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={form.namaLengkap}
+                    onChange={(e) => setForm({ ...form, namaLengkap: e.target.value })}
+                    placeholder="Nama lengkap sesuai akta"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Nama Santri (Arab — Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    dir="rtl"
+                    lang="ar"
+                    maxLength={FIELD_LIMITS.ARAB_NAMA_MAX}
+                    value={form.namaArab}
+                    onChange={(e) => setForm({ ...form, namaArab: e.target.value })}
+                    placeholder="أحمد زيدان"
+                    className="w-full px-3 py-2 text-sm font-arabic border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1264,7 +1307,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     Nama Wali Santri
@@ -1275,6 +1318,21 @@ export const SantriView: React.FC<SantriViewProps> = ({
                     value={form.namaWali}
                     onChange={(e) => setForm({ ...form, namaWali: e.target.value })}
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Nama Wali (Arab — Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    dir="rtl"
+                    lang="ar"
+                    maxLength={FIELD_LIMITS.ARAB_NAMA_MAX}
+                    value={form.namaWaliArab}
+                    onChange={(e) => setForm({ ...form, namaWaliArab: e.target.value })}
+                    placeholder="السيد عبد الله"
+                    className="w-full px-3 py-2 text-sm font-arabic border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
                   />
                 </div>
                 <div>
@@ -1519,6 +1577,24 @@ export const SantriView: React.FC<SantriViewProps> = ({
           </div>
         </div>
       )}
+
+      <BatchUploadModal
+        open={batchUploadOpen}
+        onClose={() => setBatchUploadOpen(false)}
+        spec={SANTRI_TEMPLATE_SPEC}
+        activePondokId={activePondokId}
+        onValidateRows={(rawRows) =>
+          validateSantriBatch({
+            rawRows,
+            existingSantri: santriList,
+            staffList,
+            activePondokId,
+            currentUserUid,
+            currentUserEmail,
+            userJenjangAkses,
+          })
+        }
+      />
     </div>
   );
 };

@@ -26,6 +26,8 @@ import {
   hitungRataLaporan,
 } from '../lib/format';
 import { getJenjangLabel } from '../lib/jenjangConfig';
+import { KalamHikmahWidget } from './KalamHikmahWidget';
+import { KalamHikmah } from '../types/pesantren';
 
 interface DashboardViewProps {
   santriList: Santri[];
@@ -43,6 +45,9 @@ interface DashboardViewProps {
   onQuickAddLaporan: () => void;
   onSeedSample: () => Promise<void>;
   seeding: boolean;
+  kalamList?: KalamHikmah[];
+  showKalamHarian?: boolean;
+  userKelasWali?: string[];
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -61,6 +66,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onQuickAddLaporan,
   onSeedSample,
   seeding,
+  kalamList = [],
+  showKalamHarian = true,
+  userKelasWali = [],
 }) => {
   const today = getTodayISO();
   const currentMonth = getCurrentMonthISO();
@@ -210,6 +218,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Kalam Hikmah Harian (post-login only) */}
+      <KalamHikmahWidget kalamList={kalamList} visible={showKalamHarian} />
+
+      {/* Wali Kelas Shortcut Banner */}
+      {userKelasWali.length > 0 && (
+        <div className="bg-teal-50/80 border border-teal-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <div className="text-xs sm:text-sm text-teal-950">
+            <span className="font-semibold">Tugas Wali Kelas:</span>{' '}
+            <span>{userKelasWali.join(', ')}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('waliKelas')}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Buka Meja Wali Kelas
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Empty Workspace Onboarding Banner */}
       {isDatabaseEmpty && (

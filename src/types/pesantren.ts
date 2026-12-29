@@ -23,11 +23,42 @@ export type StatusPembayaran = 'Draf' | 'Disetujui' | 'Dibayar';
 export const SUPER_ADMIN_EMAIL = 'muhamadaliidris97@gmail.com';
 export const STAFF_EMAIL_DOMAIN = 'maktab.staff';
 export const PONDOK_CODE = 'PPMT';
+export const DEFAULT_PONDOK_ID = 'default';
+export const DEFAULT_SCOPE: JenjangPendidikan = 'Madin';
 export const DEFAULT_KKM = 60;
 export const DEFAULT_NAMA_PONDOK = 'Maktab';
 export const DEFAULT_FAVICON_URL = '/logo-madrasah.svg';
 export const DEFAULT_TAHUN_AJARAN = '2026/2027';
 export const DEFAULT_SEMESTER: SemesterAktif = 'Ganjil';
+
+export type SatuanHad = 'bait' | 'ayat' | 'halaman' | 'baris' | 'maqra';
+export const SATUAN_HAD_OPTIONS: ReadonlyArray<{
+  value: SatuanHad;
+  label: string;
+  shortLabel: string;
+}> = [
+  { value: 'bait', label: 'Bait', shortLabel: 'Bait' },
+  { value: 'ayat', label: 'Ayat', shortLabel: 'Ayat' },
+  { value: 'halaman', label: 'Halaman', shortLabel: 'Hal.' },
+  { value: 'baris', label: 'Baris', shortLabel: 'Baris' },
+  { value: 'maqra', label: 'Maqra', shortLabel: 'Maqra' },
+];
+export type BahasaDokumen = 'latin' | 'arab' | 'dwibahasa';
+export type StatusTaftisanKitab = 'Lengkap' | 'Sebagian' | 'Belum';
+export type KualitasKelancaran =
+  | 'Mumtaz'
+  | 'Jayyid Jiddan'
+  | 'Jayyid'
+  | 'Maqbul'
+  | 'Perlu Mengulang';
+export type TaftisanControlStatus =
+  | 'belum_taftisan'
+  | 'siap_ujian'
+  | 'selesai_terverifikasi';
+export type JenisSyahadah = 'Imrithi' | 'Alfiyah' | "Al-Qur'an" | 'Madin' | 'Custom';
+export type StatusSyahadah = 'Draft' | 'Terbit' | 'Dicabut';
+export type StatusBarcodeSyahadah = 'Draft/Menyusul' | 'Aktif';
+export type StatusPermohonanAlumni = 'Antrean' | 'Verifikasi' | 'Ditolak' | 'Terbit';
 
 export interface BobotKategori {
   harian: number;
@@ -138,6 +169,13 @@ export interface IdentitasPondok {
   logoDataUrl: string;
   alamatPondok?: string;
   namaPengasuh?: string;
+  namaPondokArab?: string;
+  alamatPondokArab?: string;
+  namaPengasuhArab?: string;
+  defaultScope?: JenjangPendidikan;
+  enabledScopes?: JenjangPendidikan[];
+  showKalamHarian?: boolean;
+  pondokId?: string;
   logoPondokUrl?: string;
   bannerKopUrl?: string;
   ttdPengasuhUrl?: string;
@@ -156,6 +194,8 @@ export interface PengaturanAkademikConfig {
   semesterAktif?: SemesterAktif;
   tanggalRaport?: string;
   bobotKategori?: BobotKategori;
+  pondokId?: string;
+  wajibTaftisanDefault?: boolean;
 }
 
 export const ASSET_MAX_LENGTH = {
@@ -199,6 +239,13 @@ export const FIELD_LIMITS = {
   TAHUN_AJARAN_MAX: 20,
   KELAS_WALI_MAX: 10,
   SHARED_EMAILS_MAX: 25,
+  PONDOK_ID_MAX: 60,
+  ARAB_NAMA_MAX: 180,
+  ARAB_ALAMAT_MAX: 320,
+  KALAM_ARAB_MAX: 600,
+  KALAM_TEXT_MAX: 500,
+  KALAM_SUMBER_MAX: 160,
+  TTD_DATA_URL_MAX: 80000,
 } as const;
 
 export interface AspekNilai {
@@ -217,6 +264,8 @@ export interface StaffAdmin {
   dirosahAkses?: string[];
   pengajarId?: string;
   kelasWali?: string[];
+  pondokId?: string;
+  namaArab?: string;
   createdBy: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -226,11 +275,13 @@ export interface Santri {
   id: string;
   nis: string;
   namaLengkap: string;
+  namaArab?: string;
   jenisKelamin: JenisKelamin;
   jenjang: JenjangPendidikan;
   kelasMarhalah: string;
   asrama: string;
   namaWali: string;
+  namaWaliArab?: string;
   kontakWali: string;
   status: StatusSantri;
   daftarMerah?: boolean;
@@ -238,6 +289,7 @@ export interface Santri {
   tanggalDikeluarkan?: string;
   targetHafalanJuz: number;
   capaianHafalanJuz: number;
+  pondokId?: string;
   sharedWithEmails: string[];
   createdBy: string;
   createdAt?: Timestamp;
@@ -309,6 +361,14 @@ export interface LaporanAkademik {
   semester?: SemesterAktif;
   nilaiKategori?: NilaiKategori;
   catatanWaliKelas?: string;
+  pondokId?: string;
+  dirosahId?: string;
+  periodeKey?: string;
+  isUjianSemester?: boolean;
+  taftisanDocId?: string;
+  disetujuiWali?: boolean;
+  disetujuiWaliBy?: string;
+  disetujuiWaliAt?: Timestamp;
   sharedWithEmails: string[];
   createdBy: string;
   createdAt?: Timestamp;
@@ -339,9 +399,246 @@ export interface PenggajianPengajar {
 export interface DirosahItem {
   id: string;
   nama: string;
+  namaArab?: string;
   jenjang: JenjangAkses;
   keterangan: string;
+  kkmNilai?: number;
+  hadMukhafadhoh?: number;
+  satuanHad?: SatuanHad;
+  wajibTaftisan?: boolean;
+  pondokId?: string;
   sharedWithEmails: string[];
+  createdBy: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface KalamHikmah {
+  id: string;
+  teksArab: string;
+  teksLatin?: string;
+  terjemah: string;
+  sumber?: string;
+  aktif: boolean;
+  urutan?: number;
+  pondokId?: string;
+  createdBy: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface ProfilTtd {
+  id: string; // uid
+  uid: string;
+  namaTampilan: string;
+  namaArab?: string;
+  jabatan?: string;
+  pengajarId?: string;
+  ttdDataUrl: string;
+  pondokId?: string;
+  updatedBy: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface TaftisanKitab {
+  id: string; // deterministic: <periodeKey>_<dirosahId>_<santriId>
+  santriId: string;
+  santriNama?: string;
+  dirosahId: string;
+  dirosahNama?: string;
+  jenjang?: JenjangPendidikan;
+  kelasMarhalah?: string;
+  periodeKey: string;
+  nilaiTaftisan: number;
+  statusKitab?: StatusTaftisanKitab;
+  catatan?: string;
+  pondokId: string;
+  createdBy: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface NilaiAkhlakMingguan {
+  id: string; // deterministic: <bulan>_M<mingguKe>_<dirosahId>_<santriId>
+  santriId: string;
+  santriNama?: string;
+  dirosahId: string;
+  dirosahNama?: string;
+  jenjang: JenjangPendidikan;
+  kelasMarhalah: string;
+  bulan: string; // YYYY-MM
+  mingguKe: number; // 1..5
+  tahunAjaran: string;
+  semester: SemesterAktif;
+  nilaiAkhlak: number; // 0..100
+  catatan?: string;
+  statusVerifikasi?: StatusVerifikasi;
+  disetujuiWali?: boolean;
+  disetujuiWaliBy?: string;
+  disetujuiWaliAt?: Timestamp;
+  isLocked?: boolean;
+  lockedBy?: string;
+  lockedAt?: Timestamp;
+  catatanWaliKelas?: string;
+  pondokId: string;
+  createdBy: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface SetoranMukhafadhoh {
+  id: string;
+  santriId: string;
+  santriNama?: string;
+  dirosahId: string;
+  dirosahNama?: string;
+  jenjang: JenjangPendidikan;
+  kelasMarhalah: string;
+  tanggalSetoran: string; // YYYY-MM-DD
+  tahunAjaran: string;
+  semester: SemesterAktif;
+  namaKitab: string;
+  namaKitabArab?: string;
+  rentangMateri?: string;
+  capaianHad: number;
+  targetHad: number;
+  satuanHad: SatuanHad;
+  nilaiProporsional: number; // 0..100 = min(100, round(capaianHad / targetHad * 100))
+  kualitasKelancaran?: KualitasKelancaran;
+  catatan?: string;
+  disetujuiWali?: boolean;
+  disetujuiWaliBy?: string;
+  disetujuiWaliAt?: Timestamp;
+  pondokId: string;
+  createdBy: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface Syahadah {
+  id: string;
+  santriId: string;
+  santriNama: string;
+  santriNamaArab?: string;
+  jenjang?: JenjangPendidikan;
+  kelasMarhalah?: string;
+  jenisSyahadah: JenisSyahadah;
+  judulDokumen: string;
+  judulDokumenArab?: string;
+  nomorSyahadah: string;
+  tanggalTerbit: string; // YYYY-MM-DD
+  keteranganCapaian?: string;
+  predikat?: PredikatAkademik;
+  nilaiAkhir?: number;
+  statusDokumen: StatusSyahadah;
+  statusBarcode: StatusBarcodeSyahadah;
+  kodeVerifikasi: string;
+  penandatanganUid?: string;
+  penandatanganNama?: string;
+  penandatanganNamaArab?: string;
+  penandatanganJabatan?: string;
+  ttdFallbackManual?: boolean;
+  permohonanAlumniId?: string;
+  pondokId: string;
+  createdBy: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface PermohonanSyahadahAlumni {
+  id: string;
+  santriId?: string;
+  nis?: string;
+  namaAlumni: string;
+  namaAlumniArab?: string;
+  tahunLulus?: string;
+  kontakPemohon?: string;
+  jenisSyahadah: JenisSyahadah;
+  alasanPermohonan?: string;
+  tanggalPengajuan: string; // YYYY-MM-DD
+  statusPermohonan: StatusPermohonanAlumni;
+  catatanAdmin?: string;
+  syahadahId?: string;
+  nomorSyahadah?: string;
+  processedBy?: string;
+  processedAt?: Timestamp;
+  pondokId: string;
+  createdBy: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type TipeSoal = 'pg' | 'essay';
+export type JenisUjianSoal = 'UTS' | 'UAS' | 'Taftisan' | 'Harian' | 'Custom';
+export type StatusBankSoal = 'Draft' | 'Siap Cetak' | 'Final';
+
+export interface TemplateSoalSection {
+  tipe: TipeSoal;
+  label: string;
+  labelArab?: string;
+  jumlahSoal: number;
+  bobotPerSoal: number;
+}
+
+export interface TemplateSoal {
+  id: string;
+  kode: string;
+  nama: string;
+  namaArab?: string;
+  deskripsi?: string;
+  jenjang?: JenjangAkses;
+  sections: TemplateSoalSection[];
+  totalSoal: number;
+  totalPoin: number;
+  aktif: boolean;
+  isSystemPreset?: boolean;
+  pondokId: string;
+  createdBy: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface ButirSoal {
+  id: string;
+  nomor: number;
+  tipe: TipeSoal;
+  pertanyaan: string;
+  pertanyaanArab?: string;
+  opsiA?: string;
+  opsiB?: string;
+  opsiC?: string;
+  opsiD?: string;
+  kunciJawaban?: string;
+  bobotPoin: number;
+}
+
+export interface BankSoal {
+  id: string;
+  judul: string;
+  judulArab?: string;
+  dirosahId: string;
+  dirosahNama: string;
+  dirosahNamaArab?: string;
+  jenjang: JenjangPendidikan;
+  kelasMarhalah: string;
+  tahunAjaran: string;
+  semester: SemesterAktif;
+  jenisUjian: JenisUjianSoal;
+  tanggalUjian?: string;
+  durasiMenit?: number;
+  petunjuk?: string;
+  petunjukArab?: string;
+  templateId: string;
+  templateNama: string;
+  bahasaDokumen: BahasaDokumen;
+  butirSoal: ButirSoal[];
+  jumlahPg: number;
+  jumlahEssay: number;
+  totalSoal: number;
+  totalPoin: number;
+  statusDokumen: StatusBankSoal;
+  pondokId: string;
   createdBy: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -349,11 +646,19 @@ export interface DirosahItem {
 
 export type ActiveModule =
   | 'dashboard'
+  | 'waliKelas'
   | 'santri'
   | 'absensi'
   | 'absensiGuru'
+  | 'taftisan'
+  | 'akhlakMingguan'
+  | 'mukhafadhoh'
   | 'akademik'
   | 'raport'
+  | 'transkrip'
+  | 'syahadah'
+  | 'alumniSyahadah'
+  | 'bankSoal'
   | 'waliPortal'
   | 'penggajian'
   | 'staf';

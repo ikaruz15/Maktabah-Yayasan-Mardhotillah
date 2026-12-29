@@ -11,32 +11,47 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  Award,
+  BookMarked,
   BookOpen,
   CalendarCheck,
+  ClipboardCheck,
+  ClipboardList,
   Database,
   FileText,
   GraduationCap,
+  HeartHandshake,
   LayoutDashboard,
   LogOut,
   Menu,
   MessageCircle,
+  ScrollText,
   Shield,
   UserCheck,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
 import { AbsensiGuruView } from './components/AbsensiGuruView';
 import { AbsensiView } from './components/AbsensiView';
 import { AkademikView } from './components/AkademikView';
+import { AlumniSyahadahView } from './components/AlumniSyahadahView';
+import { BankSoalView } from './components/BankSoalView';
 import { BantuanQnaModal } from './components/BantuanQnaModal';
 import { DashboardView } from './components/DashboardView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginScreen } from './components/LoginScreen';
+import { MukhafadhohView } from './components/MukhafadhohView';
+import { NilaiAkhlakMingguanView } from './components/NilaiAkhlakMingguanView';
 import { PengaturanStafView } from './components/PengaturanStafView';
 import { PenggajianView } from './components/PenggajianView';
 import { PortalWaliView } from './components/PortalWaliView';
 import { RaportPrintView } from './components/RaportPrintView';
 import { SantriView } from './components/SantriView';
+import { SyahadahView } from './components/SyahadahView';
+import { TaftisanKitabView } from './components/TaftisanKitabView';
+import { TranskripView } from './components/TranskripView';
+import { WaliKelasDashboardView } from './components/WaliKelasDashboardView';
 import { applyWindowBranding, getCachedIdentitas, resolveLogoUrl } from './lib/branding';
 import { auth, db, handleFirestoreError, OperationType } from './lib/firebase';
 import { seedSamplePesantrenData } from './lib/seedData';
@@ -45,30 +60,51 @@ import { buildWaDevHref } from './lib/waDev';
 import {
   AbsensiSantri,
   ActiveModule,
+  BankSoal,
   DEFAULT_BOBOT_KATEGORI,
   DEFAULT_FAVICON_URL,
   DEFAULT_KKM,
   DEFAULT_NAMA_PONDOK,
+  DEFAULT_PONDOK_ID,
+  DEFAULT_SCOPE,
   DEFAULT_SEMESTER,
   DEFAULT_TAHUN_AJARAN,
   DirektoriPengajar,
   DirosahItem,
   IdentitasPondok,
+  JenisSyahadah,
   JenjangAkses,
+  JenjangPendidikan,
+  KalamHikmah,
   KelasPerJenjangMap,
   LaporanAkademik,
+  NilaiAkhlakMingguan,
   Pengajar,
   PengaturanAkademikConfig,
   PenggajianPengajar,
+  PermohonanSyahadahAlumni,
+  ProfilTtd,
   Santri,
+  SetoranMukhafadhoh,
   StaffAdmin,
   SUPER_ADMIN_EMAIL,
+  Syahadah,
+  TaftisanKitab,
+  TemplateSoal,
 } from './types/pesantren';
 
 const MODULE_TITLES: Record<ActiveModule, string> = {
   dashboard: 'Pantauan Cepat',
+  waliKelas: 'Meja Wali Kelas',
+  taftisan: 'Taftisan Kitab',
+  akhlakMingguan: 'Akhlak Mingguan',
+  mukhafadhoh: 'Mukhafadhoh',
   akademik: 'Laporan Belajar Santri',
   raport: 'Raport PDF',
+  transkrip: 'Transkrip Nilai Dirosah',
+  syahadah: 'Ijazah & Syahadah',
+  alumniSyahadah: 'Layanan Alumni (Syahadah)',
+  bankSoal: 'Bank Soal & Template',
   absensi: 'Absensi Santri',
   absensiGuru: 'Absensi Guru',
   waliPortal: 'Hasil Belajar (Wali)',
@@ -95,6 +131,23 @@ function MainWorkspace() {
   const [penggajianList, setPenggajianList] = useState<PenggajianPengajar[]>([]);
   const [dirosahList, setDirosahList] = useState<DirosahItem[]>([]);
   const [staffList, setStaffList] = useState<StaffAdmin[]>([]);
+  const [kalamList, setKalamList] = useState<KalamHikmah[]>([]);
+  const [profilTtdList, setProfilTtdList] = useState<ProfilTtd[]>([]);
+  const [taftisanList, setTaftisanList] = useState<TaftisanKitab[]>([]);
+  const [akhlakList, setAkhlakList] = useState<NilaiAkhlakMingguan[]>([]);
+  const [setoranList, setSetoranList] = useState<SetoranMukhafadhoh[]>([]);
+  const [syahadahList, setSyahadahList] = useState<Syahadah[]>([]);
+  const [permohonanAlumniList, setPermohonanAlumniList] = useState<PermohonanSyahadahAlumni[]>([]);
+  const [bankSoalList, setBankSoalList] = useState<BankSoal[]>([]);
+  const [templateSoalList, setTemplateSoalList] = useState<TemplateSoal[]>([]);
+  const [prefillAlumniSyahadah, setPrefillAlumniSyahadah] = useState<{
+    permohonanId: string;
+    santriId?: string;
+    namaAlumni: string;
+    namaAlumniArab?: string;
+    jenisSyahadah: JenisSyahadah;
+  } | null>(null);
+  const [activeScope, setActiveScope] = useState<JenjangPendidikan>(DEFAULT_SCOPE);
   const [kkmNilai, setKkmNilai] = useState<number>(DEFAULT_KKM);
   const [kelasPerJenjang, setKelasPerJenjang] = useState<KelasPerJenjangMap>({});
   const [akademikConfig, setAkademikConfig] = useState<PengaturanAkademikConfig>({
@@ -186,6 +239,27 @@ function MainWorkspace() {
     ? staffDoc?.kelasWali || []
     : [];
   const kelasWaliKey = userKelasWali.join('|');
+  const activePondokId = staffDoc?.pondokId?.trim() || DEFAULT_PONDOK_ID;
+
+  const allowedScopes = React.useMemo<JenjangPendidikan[]>(() => {
+    const configured =
+      identitas.enabledScopes && identitas.enabledScopes.length > 0
+        ? identitas.enabledScopes
+        : (['Madin', 'TPQ', 'Sekolah'] as JenjangPendidikan[]);
+    if (!isAdmin && userJenjangAkses !== 'Semua') {
+      return [userJenjangAkses];
+    }
+    return configured;
+  }, [identitas.enabledScopes, isAdmin, userJenjangAkses]);
+
+  useEffect(() => {
+    if (!allowedScopes.includes(activeScope)) {
+      const preferred = identitas.defaultScope && allowedScopes.includes(identitas.defaultScope)
+        ? identitas.defaultScope
+        : allowedScopes[0] || DEFAULT_SCOPE;
+      setActiveScope(preferred);
+    }
+  }, [allowedScopes, activeScope, identitas.defaultScope]);
 
   const autoLandedUidRef = useRef<string | null>(null);
   useEffect(() => {
@@ -515,6 +589,15 @@ function MainWorkspace() {
             logoPondokUrl: data.logoPondokUrl || '',
             alamatPondok: data.alamatPondok || '',
             namaPengasuh: data.namaPengasuh || '',
+            namaPondokArab: data.namaPondokArab || '',
+            alamatPondokArab: data.alamatPondokArab || '',
+            namaPengasuhArab: data.namaPengasuhArab || '',
+            defaultScope: data.defaultScope || DEFAULT_SCOPE,
+            enabledScopes: data.enabledScopes && data.enabledScopes.length > 0
+              ? data.enabledScopes
+              : ['Madin', 'TPQ', 'Sekolah'],
+            showKalamHarian: data.showKalamHarian !== false,
+            pondokId: data.pondokId || DEFAULT_PONDOK_ID,
             bannerKopUrl: data.bannerKopUrl || '',
             ttdPengasuhUrl: data.ttdPengasuhUrl || '',
             stempelPondokUrl: data.stempelPondokUrl || '',
@@ -528,6 +611,203 @@ function MainWorkspace() {
       },
       () => {
         // Ignore if not configured yet
+      }
+    );
+
+    // Kalam Hikmah Harian (post-login authenticated staff only)
+    const kalamQuery = isSuperAdmin
+      ? collection(db, 'kalamHikmah')
+      : query(
+          collection(db, 'kalamHikmah'),
+          where('pondokId', '==', activePondokId)
+        );
+    const unsubKalam = onSnapshot(
+      kalamQuery,
+      (snap) => {
+        const rows = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<KalamHikmah, 'id'>),
+          }))
+          .sort((a, b) => (a.urutan ?? 100) - (b.urutan ?? 100));
+        setKalamList(rows);
+      },
+      () => {
+        setKalamList([]);
+      }
+    );
+
+    // Profil Tanda Tangan Digital Wali Kelas / Asatidz
+    const profilTtdQuery = isSuperAdmin
+      ? collection(db, 'profilTtd')
+      : query(
+          collection(db, 'profilTtd'),
+          where('pondokId', '==', activePondokId)
+        );
+    const unsubProfilTtd = onSnapshot(
+      profilTtdQuery,
+      (snap) => {
+        const rows = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<ProfilTtd, 'id'>),
+        }));
+        setProfilTtdList(rows);
+      },
+      () => {
+        setProfilTtdList([]);
+      }
+    );
+
+    // Taftisan Kitab (prasyarat ujian semester — filtered by activePondokId for non-superadmin)
+    const taftisanQuery = isSuperAdmin
+      ? collection(db, 'taftisanKitab')
+      : query(
+          collection(db, 'taftisanKitab'),
+          where('pondokId', '==', activePondokId)
+        );
+    const unsubTaftisan = onSnapshot(
+      taftisanQuery,
+      (snap) => {
+        const rows = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<TaftisanKitab, 'id'>),
+        }));
+        setTaftisanList(rows);
+      },
+      () => {
+        setTaftisanList([]);
+      }
+    );
+
+    // Nilai Akhlak Mingguan (tenant-scoped)
+    const akhlakQuery = isSuperAdmin
+      ? collection(db, 'nilaiAkhlakMingguan')
+      : query(
+          collection(db, 'nilaiAkhlakMingguan'),
+          where('pondokId', '==', activePondokId)
+        );
+    const unsubAkhlak = onSnapshot(
+      akhlakQuery,
+      (snap) => {
+        const rows = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<NilaiAkhlakMingguan, 'id'>),
+        }));
+        setAkhlakList(rows);
+      },
+      () => {
+        setAkhlakList([]);
+      }
+    );
+
+    // Setoran Mukhafadhoh (tenant-scoped)
+    const setoranQuery = isSuperAdmin
+      ? collection(db, 'setoranMukhafadhoh')
+      : query(
+          collection(db, 'setoranMukhafadhoh'),
+          where('pondokId', '==', activePondokId)
+        );
+    const unsubSetoran = onSnapshot(
+      setoranQuery,
+      (snap) => {
+        const rows = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<SetoranMukhafadhoh, 'id'>),
+        }));
+        setSetoranList(rows);
+      },
+      () => {
+        setSetoranList([]);
+      }
+    );
+
+    // Ijazah / Syahadah (tenant-scoped)
+    const syahadahQuery = isSuperAdmin
+      ? collection(db, 'syahadah')
+      : query(
+          collection(db, 'syahadah'),
+          where('pondokId', '==', activePondokId)
+        );
+    const unsubSyahadah = onSnapshot(
+      syahadahQuery,
+      (snap) => {
+        const rows = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<Syahadah, 'id'>),
+          }))
+          .sort((a, b) => (b.tanggalTerbit || '').localeCompare(a.tanggalTerbit || ''));
+        setSyahadahList(rows);
+      },
+      () => {
+        setSyahadahList([]);
+      }
+    );
+
+    // Layanan Insidental Alumni — Permohonan Syahadah (tenant-scoped)
+    const permohonanAlumniQuery = isSuperAdmin
+      ? collection(db, 'permohonanSyahadahAlumni')
+      : query(
+          collection(db, 'permohonanSyahadahAlumni'),
+          where('pondokId', '==', activePondokId)
+        );
+    const unsubPermohonanAlumni = onSnapshot(
+      permohonanAlumniQuery,
+      (snap) => {
+        const rows = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<PermohonanSyahadahAlumni, 'id'>),
+          }))
+          .sort((a, b) => (b.tanggalPengajuan || '').localeCompare(a.tanggalPengajuan || ''));
+        setPermohonanAlumniList(rows);
+      },
+      () => {
+        setPermohonanAlumniList([]);
+      }
+    );
+
+    // Template & Preset Soal (tenant-scoped)
+    const templateSoalQuery = isSuperAdmin
+      ? collection(db, 'templateSoal')
+      : query(
+          collection(db, 'templateSoal'),
+          where('pondokId', '==', activePondokId)
+        );
+    const unsubTemplateSoal = onSnapshot(
+      templateSoalQuery,
+      (snap) => {
+        const rows = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<TemplateSoal, 'id'>),
+        }));
+        setTemplateSoalList(rows);
+      },
+      () => {
+        setTemplateSoalList([]);
+      }
+    );
+
+    // Bank Soal Ready-to-Print (tenant-scoped)
+    const bankSoalQuery = isSuperAdmin
+      ? collection(db, 'bankSoal')
+      : query(
+          collection(db, 'bankSoal'),
+          where('pondokId', '==', activePondokId)
+        );
+    const unsubBankSoal = onSnapshot(
+      bankSoalQuery,
+      (snap) => {
+        const rows = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<BankSoal, 'id'>),
+          }))
+          .sort((a, b) => (b.tanggalUjian || '').localeCompare(a.tanggalUjian || ''));
+        setBankSoalList(rows);
+      },
+      () => {
+        setBankSoalList([]);
       }
     );
 
@@ -558,9 +838,18 @@ function MainWorkspace() {
       unsubDirosah();
       unsubPengaturan();
       unsubIdentitas();
+      unsubKalam();
+      unsubProfilTtd();
+      unsubTaftisan();
+      unsubAkhlak();
+      unsubSetoran();
+      unsubSyahadah();
+      unsubPermohonanAlumni();
+      unsubBankSoal();
+      unsubTemplateSoal();
       unsubAdmins();
     };
-  }, [authReady, user, isAuthorized, isSuperAdmin, isMuassis, isAdmin, isAsatidz, canAccessPayroll, kelasWaliKey]);
+  }, [authReady, user, isAuthorized, isSuperAdmin, isMuassis, isAdmin, isAsatidz, canAccessPayroll, kelasWaliKey, activePondokId]);
 
   // Backfill non-financial teacher roster from existing payroll records (runs once per missing teacher for Muassis/Bendahara)
   useEffect(() => {
@@ -669,11 +958,22 @@ function MainWorkspace() {
     icon: React.ComponentType<{ className?: string }>;
     adminOnly?: boolean;
     payrollOnly?: boolean;
+    waliOnly?: boolean;
     inDev?: boolean;
   }> = isAsatidz
     ? [
+        ...(userKelasWali.length > 0
+          ? [{ id: 'waliKelas' as ActiveModule, label: 'Meja Wali Kelas', icon: UserCheck }]
+          : []),
         { id: 'akademik', label: 'Input Nilai Dirosah', icon: BookOpen },
+        { id: 'taftisan', label: 'Taftisan Kitab', icon: ClipboardCheck },
+        { id: 'akhlakMingguan', label: 'Akhlak Mingguan', icon: HeartHandshake },
+        { id: 'mukhafadhoh', label: 'Mukhafadhoh', icon: BookMarked },
         { id: 'raport', label: 'Raport PDF', icon: FileText },
+        { id: 'transkrip', label: 'Transkrip Nilai', icon: ScrollText },
+        { id: 'syahadah', label: 'Syahadah', icon: Award },
+        { id: 'alumniSyahadah', label: 'Layanan Alumni', icon: Users },
+        { id: 'bankSoal', label: 'Bank Soal', icon: ClipboardList },
         { id: 'absensi', label: 'Absensi Santri', icon: CalendarCheck },
         { id: 'absensiGuru', label: 'Absensi Guru', icon: UserCheck, inDev: true },
         { id: 'waliPortal', label: 'Hasil Belajar (Wali)', icon: GraduationCap, inDev: true },
@@ -682,8 +982,16 @@ function MainWorkspace() {
       ]
     : [
         { id: 'dashboard', label: 'Pantauan Cepat', icon: LayoutDashboard },
+        ...(isAdmin ? [{ id: 'waliKelas' as ActiveModule, label: 'Meja Wali Kelas', icon: UserCheck }] : []),
+        { id: 'taftisan', label: 'Taftisan Kitab', icon: ClipboardCheck },
+        { id: 'akhlakMingguan', label: 'Akhlak Mingguan', icon: HeartHandshake },
+        { id: 'mukhafadhoh', label: 'Mukhafadhoh', icon: BookMarked },
         { id: 'akademik', label: 'Laporan Belajar', icon: BookOpen },
         { id: 'raport', label: 'Raport PDF', icon: FileText },
+        { id: 'transkrip', label: 'Transkrip Nilai', icon: ScrollText },
+        { id: 'syahadah', label: 'Syahadah', icon: Award },
+        { id: 'alumniSyahadah', label: 'Layanan Alumni', icon: Users },
+        { id: 'bankSoal', label: 'Bank Soal', icon: ClipboardList },
         { id: 'absensi', label: 'Absensi Santri', icon: CalendarCheck },
         { id: 'absensiGuru', label: 'Absensi Guru', icon: UserCheck, inDev: true },
         { id: 'waliPortal', label: 'Hasil Belajar (Wali)', icon: GraduationCap, inDev: true },
@@ -695,7 +1003,8 @@ function MainWorkspace() {
   const visibleNavItems = navItems.filter(
     (item) =>
       (!item.adminOnly || isAdmin) &&
-      (!item.payrollOnly || canAccessPayroll)
+      (!item.payrollOnly || canAccessPayroll) &&
+      (!item.waliOnly || userKelasWali.length > 0 || isAdmin)
   );
 
   const activeNavTitle =
@@ -718,7 +1027,41 @@ function MainWorkspace() {
           </span>
         </div>
 
-        <nav className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
+        <div className="px-3 pt-3 pb-1 border-b border-slate-100">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-1 mb-1.5">
+            Lingkup Pendidikan
+          </p>
+          <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+            {(['Madin', 'TPQ', 'Sekolah'] as JenjangPendidikan[])
+              .filter((s) => allowedScopes.includes(s))
+              .map((scope) => {
+                const isSelected = activeScope === scope;
+                return (
+                  <button
+                    key={scope}
+                    type="button"
+                    onClick={() => setActiveScope(scope)}
+                    title={
+                      scope === 'TPQ'
+                        ? "TPQ & Qur'an"
+                        : scope === 'Madin'
+                          ? 'Madrasah Diniyah (Default)'
+                          : 'Sekolah Formal'
+                    }
+                    className={`py-1.5 text-[11px] font-semibold rounded-md transition-colors truncate ${
+                      isSelected
+                        ? 'bg-white text-teal-800 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {scope}
+                  </button>
+                );
+              })}
+          </div>
+        </div>
+
+        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
           {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeModule === item.id;
@@ -815,6 +1158,32 @@ function MainWorkspace() {
               >
                 <X className="w-5 h-5" />
               </button>
+            </div>
+            <div className="px-3 pt-3 pb-2 border-b border-slate-100">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-1 mb-1.5">
+                Lingkup Pendidikan
+              </p>
+              <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+                {(['Madin', 'TPQ', 'Sekolah'] as JenjangPendidikan[])
+                  .filter((s) => allowedScopes.includes(s))
+                  .map((scope) => {
+                    const isSelected = activeScope === scope;
+                    return (
+                      <button
+                        key={scope}
+                        type="button"
+                        onClick={() => setActiveScope(scope)}
+                        className={`py-1.5 text-[11px] font-semibold rounded-md transition-colors truncate ${
+                          isSelected
+                            ? 'bg-white text-teal-800 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {scope}
+                      </button>
+                    );
+                  })}
+              </div>
             </div>
             <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
               {visibleNavItems.map((item) => {
@@ -985,6 +1354,83 @@ function MainWorkspace() {
                   onQuickAddLaporan={() => handleQuickAddLaporan()}
                   onSeedSample={handleSeedSample}
                   seeding={seeding}
+                  kalamList={kalamList}
+                  showKalamHarian={identitas.showKalamHarian !== false}
+                  userKelasWali={userKelasWali}
+                />
+              )}
+
+              {activeModule === 'waliKelas' && (userKelasWali.length > 0 || isAdmin) && (
+                <WaliKelasDashboardView
+                  santriList={santriList}
+                  dirosahList={dirosahList}
+                  taftisanList={taftisanList}
+                  laporanList={laporanList}
+                  absensiList={absensiList}
+                  akhlakList={akhlakList}
+                  setoranList={setoranList}
+                  akademikConfig={akademikConfig}
+                  userKelasWali={userKelasWali}
+                  currentUserUid={user.uid}
+                  isAdmin={isAdmin}
+                  onNavigate={setActiveModule}
+                  onPrintRaport={(santriId) => {
+                    setRaportSantriId(santriId);
+                    setActiveModule('raport');
+                  }}
+                />
+              )}
+
+              {activeModule === 'akhlakMingguan' && (
+                <NilaiAkhlakMingguanView
+                  santriList={santriList}
+                  dirosahList={dirosahList}
+                  akhlakList={akhlakList}
+                  akademikConfig={akademikConfig}
+                  activeScope={activeScope}
+                  activePondokId={activePondokId}
+                  currentUserUid={user.uid}
+                  isAdmin={isAdmin}
+                  isSuperAdmin={isSuperAdmin}
+                  isMuassis={isMuassis}
+                  userJenjangAkses={userJenjangAkses}
+                  userDirosahAkses={userDirosahAkses}
+                  userKelasWali={userKelasWali}
+                  onOpenAkademik={() => setActiveModule('akademik')}
+                />
+              )}
+
+              {activeModule === 'mukhafadhoh' && (
+                <MukhafadhohView
+                  santriList={santriList}
+                  dirosahList={dirosahList}
+                  setoranList={setoranList}
+                  akademikConfig={akademikConfig}
+                  activeScope={activeScope}
+                  activePondokId={activePondokId}
+                  currentUserUid={user.uid}
+                  isAdmin={isAdmin}
+                  userJenjangAkses={userJenjangAkses}
+                  userKelasWali={userKelasWali}
+                  onOpenAkademik={() => setActiveModule('akademik')}
+                />
+              )}
+
+              {activeModule === 'taftisan' && (
+                <TaftisanKitabView
+                  santriList={santriList}
+                  dirosahList={dirosahList}
+                  taftisanList={taftisanList}
+                  laporanList={laporanList}
+                  akademikConfig={akademikConfig}
+                  activeScope={activeScope}
+                  activePondokId={activePondokId}
+                  currentUserUid={user.uid}
+                  isAdmin={isAdmin}
+                  isSuperAdmin={isSuperAdmin}
+                  userJenjangAkses={userJenjangAkses}
+                  userDirosahAkses={userDirosahAkses}
+                  onOpenAkademik={() => setActiveModule('akademik')}
                 />
               )}
 
@@ -998,6 +1444,7 @@ function MainWorkspace() {
                   kelasPerJenjang={kelasPerJenjang}
                   currentUserUid={user.uid}
                   currentUserEmail={user.email || ''}
+                  activePondokId={activePondokId}
                   isAdmin={isAdmin}
                   userJenjangAkses={userJenjangAkses}
                   onAddLaporanForSantri={(id) => handleQuickAddLaporan(id)}
@@ -1044,6 +1491,67 @@ function MainWorkspace() {
                   waliKelasName={
                     userKelasWali.length > 0 ? staffDoc?.displayName || '' : ''
                   }
+                  profilTtdList={profilTtdList}
+                  akhlakList={akhlakList}
+                  setoranList={setoranList}
+                />
+              )}
+
+              {activeModule === 'transkrip' && (
+                <TranskripView
+                  santriList={santriList}
+                  laporanList={laporanList}
+                  dirosahList={dirosahList}
+                  akhlakList={akhlakList}
+                  setoranList={setoranList}
+                  identitas={identitas}
+                  akademikConfig={akademikConfig}
+                  profilTtdList={profilTtdList}
+                />
+              )}
+
+              {activeModule === 'syahadah' && (
+                <SyahadahView
+                  santriList={santriList}
+                  syahadahList={syahadahList}
+                  identitas={identitas}
+                  profilTtdList={profilTtdList}
+                  activePondokId={activePondokId}
+                  currentUserUid={user.uid}
+                  isAdmin={isAdmin}
+                  isMuassis={isMuassis}
+                  prefillAlumni={prefillAlumniSyahadah}
+                  onClearPrefillAlumni={() => setPrefillAlumniSyahadah(null)}
+                />
+              )}
+
+              {activeModule === 'alumniSyahadah' && (
+                <AlumniSyahadahView
+                  santriList={santriList}
+                  permohonanList={permohonanAlumniList}
+                  activePondokId={activePondokId}
+                  currentUserUid={user.uid}
+                  isAdmin={isAdmin}
+                  onIssueSyahadahForAlumni={(alumni) => {
+                    setPrefillAlumniSyahadah(alumni);
+                    setActiveModule('syahadah');
+                  }}
+                />
+              )}
+
+              {activeModule === 'bankSoal' && (
+                <BankSoalView
+                  bankSoalList={bankSoalList}
+                  templateSoalList={templateSoalList}
+                  dirosahList={dirosahList}
+                  identitas={identitas}
+                  akademikConfig={akademikConfig}
+                  activeScope={activeScope}
+                  activePondokId={activePondokId}
+                  currentUserUid={user.uid}
+                  isAdmin={isAdmin}
+                  isSuperAdmin={isSuperAdmin}
+                  userJenjangAkses={userJenjangAkses}
                 />
               )}
 
@@ -1062,7 +1570,9 @@ function MainWorkspace() {
                   currentUserDisplayName={
                     staffDoc?.displayName || user.displayName || ''
                   }
+                  activePondokId={activePondokId}
                   isAdmin={isAdmin}
+                  isSuperAdmin={isSuperAdmin}
                   isAsatidz={isAsatidz}
                   canAccessPayroll={canAccessPayroll}
                   userJenjangAkses={userJenjangAkses}
@@ -1075,6 +1585,8 @@ function MainWorkspace() {
                     setRaportSantriId(santriId);
                     setActiveModule('raport');
                   }}
+                  taftisanList={taftisanList}
+                  onNavigateTaftisan={() => setActiveModule('taftisan')}
                 />
               )}
 
@@ -1106,6 +1618,12 @@ function MainWorkspace() {
                   laporanList={laporanList}
                   penggajianList={penggajianList}
                   dirosahList={dirosahList}
+                  staffDoc={staffDoc}
+                  kalamList={kalamList}
+                  currentUserProfilTtd={
+                    profilTtdList.find((p) => p.uid === user.uid) || null
+                  }
+                  pondokId={activePondokId}
                 />
               )}
             </>
