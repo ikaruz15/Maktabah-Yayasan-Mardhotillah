@@ -269,12 +269,14 @@ service cloud.firestore {
           'capaianHafalanJuz', 'sharedWithEmails', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'nis', 'namaLengkap', 'namaArab', 'jenisKelamin', 'jenjang', 'kelasMarhalah', 'asrama',
+          'nis', 'nisPesantren', 'nisSekolahFormal', 'namaLengkap', 'namaArab', 'jenisKelamin', 'jenjang', 'kelasMarhalah', 'asrama',
           'namaWali', 'namaWaliArab', 'kontakWali', 'status', 'daftarMerah', 'alasanDikeluarkan',
           'tanggalDikeluarkan', 'targetHafalanJuz', 'capaianHafalanJuz', 'pondokId',
           'sharedWithEmails', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.nis is string && data.nis.size() >= 2 && data.nis.size() <= 32 && data.nis.matches('^[a-zA-Z0-9_\\-]+$') &&
+        (!('nisPesantren' in data) || (data.nisPesantren is string && data.nisPesantren.size() <= 32 && (data.nisPesantren == '' || data.nisPesantren.matches('^[a-zA-Z0-9_\\-]+$')))) &&
+        (!('nisSekolahFormal' in data) || (data.nisSekolahFormal is string && data.nisSekolahFormal.size() <= 40)) &&
         data.namaLengkap is string && data.namaLengkap.size() >= 2 && data.namaLengkap.size() <= 120 &&
         (!('namaArab' in data) || (data.namaArab is string && data.namaArab.size() <= 180)) &&
         data.jenisKelamin in ['Putra', 'Putri'] &&
@@ -971,7 +973,7 @@ service cloud.firestore {
         staffCanAccessJenjang(incoming().jenjang) && (
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'namaLengkap', 'namaArab', 'jenjang', 'kelasMarhalah', 'asrama', 'namaWali', 'namaWaliArab', 'kontakWali',
+            'nisSekolahFormal', 'namaLengkap', 'namaArab', 'jenjang', 'kelasMarhalah', 'asrama', 'namaWali', 'namaWaliArab', 'kontakWali',
             'status', 'daftarMerah', 'alasanDikeluarkan', 'tanggalDikeluarkan',
             'targetHafalanJuz', 'capaianHafalanJuz', 'sharedWithEmails', 'updatedAt'
           ])

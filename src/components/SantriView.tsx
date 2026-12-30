@@ -43,9 +43,12 @@ import {
 import {
   formatMutationNote,
   getSantriCategory,
+  getSantriNisPesantren,
+  getSantriNisSekolahFormal,
   getSantriSubLabel,
   isSentinelKontak,
   isSentinelWali,
+  matchesSantriDualNis,
   parseMutationNote,
   SANTRI_CATEGORY_META,
   SantriStatusCategory,
@@ -83,7 +86,8 @@ interface SantriViewProps {
 }
 
 interface SantriFormState {
-  nis: string;
+  nisPesantren: string;
+  nisSekolahFormal: string;
   namaLengkap: string;
   namaArab: string;
   jenisKelamin: JenisKelamin;
@@ -124,7 +128,8 @@ export const SantriView: React.FC<SantriViewProps> = ({
       getKelasOptionsForJenjang(defaultJenjang, kelasPerJenjang)[0] ||
       JENJANG_RUBRICS[defaultJenjang].defaultKelas;
     return {
-      nis: '',
+      nisPesantren: '',
+      nisSekolahFormal: '',
       namaLengkap: '',
       namaArab: '',
       jenisKelamin: 'Putra',
@@ -224,7 +229,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
         !q ||
         s.namaLengkap.toLowerCase().includes(q) ||
         (s.namaArab && s.namaArab.toLowerCase().includes(q)) ||
-        s.nis.toLowerCase().includes(q) ||
+        matchesSantriDualNis(s, q) ||
         s.kelasMarhalah.toLowerCase().includes(q) ||
         s.namaWali.toLowerCase().includes(q);
       const matchJenjang = jenjangFilter === 'Semua' || sJenjang === jenjangFilter;
@@ -239,7 +244,8 @@ export const SantriView: React.FC<SantriViewProps> = ({
     if (editingSantri) return null;
     const cleanName = form.namaLengkap.trim().toLowerCase().replace(/\s+/g, ' ');
     const cleanPhone = form.kontakWali.replace(/\D/g, '');
-    const cleanNis = form.nis.trim().toUpperCase();
+    const cleanNisPesantren = form.nisPesantren.trim().toUpperCase();
+    const cleanNisSekolah = form.nisSekolahFormal.trim().toUpperCase();
 
     return (
       santriList.find((s) => {
@@ -247,15 +253,19 @@ export const SantriView: React.FC<SantriViewProps> = ({
         if (!isBlacklisted) return false;
         const sName = s.namaLengkap.trim().toLowerCase().replace(/\s+/g, ' ');
         const sPhone = s.kontakWali.replace(/\D/g, '');
-        const sNis = s.nis.trim().toUpperCase();
+        const sNisPesantren = getSantriNisPesantren(s).trim().toUpperCase();
+        const sNisSekolah = getSantriNisSekolahFormal(s).toUpperCase();
 
         const nameMatch = cleanName.length >= 3 && sName === cleanName;
         const phoneMatch = cleanPhone.length >= 8 && sPhone === cleanPhone;
-        const nisMatch = cleanNis.length >= 4 && sNis === cleanNis;
-        return nameMatch || phoneMatch || nisMatch;
+        const nisPesantrenMatch =
+          cleanNisPesantren.length >= 4 && sNisPesantren === cleanNisPesantren;
+        const nisSekolahMatch =
+          cleanNisSekolah.length >= 4 && sNisSekolah !== '' && sNisSekolah === cleanNisSekolah;
+        return nameMatch || phoneMatch || nisPesantrenMatch || nisSekolahMatch;
       }) || null
     );
-  }, [editingSantri, form.namaLengkap, form.kontakWali, form.nis, santriList]);
+  }, [editingSantri, form.namaLengkap, form.kontakWali, form.nisPesantren, form.nisSekolahFormal, santriList]);
 
   const formKelasOptions = useMemo(() => {
     const list = getKelasOptionsForJenjang(form.jenjang, kelasPerJenjang);
@@ -271,7 +281,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
   const openCreateModal = () => {
     const todayIso = getTodayISO();
     const autoNisn = generateNextNisnPPMT(
-      santriList.map((s) => s.nis),
+      santriList.map((s) => getSantriNisPesantren(s)),
       PONDOK_CODE,
       todayIso
     );
@@ -281,7 +291,8 @@ export const SantriView: React.FC<SantriViewProps> = ({
     setFormStage(1);
     setForm({
       ...buildDefaultForm(),
-      nis: autoNisn,
+      nisPesantren: autoNisn,
+      nisSekolahFormal: '',
     });
     setFormError(null);
     setIsModalOpen(true);
@@ -292,7 +303,8 @@ export const SantriView: React.FC<SantriViewProps> = ({
     setManualNisnMode(false);
     setFormStage(1);
     setForm({
-      nis: santri.nis,
+      nisPesantren: getSantriNisPesantren(santri),
+      nisSekolahFormal: getSantriNisSekolahFormal(santri),
       namaLengkap: santri.namaLengkap,
       namaArab: santri.namaArab || '',
       jenisKelamin: santri.jenisKelamin,
@@ -385,18 +397,21 @@ export const SantriView: React.FC<SantriViewProps> = ({
 
     if (!editingSantri && daftarMerahMatch) {
       setFormError(
-        `Santri "${daftarMerahMatch.namaLengkap}" (${daftarMerahMatch.nis}) tercatat di Daftar Merah (Dikeluarkan) dan tidak dapat diterima kembali.`
+        `Santri "${daftarMerahMatch.namaLengkap}" (${getSantriNisPesantren(daftarMerahMatch)}) tercatat di Daftar Merah (Dikeluarkan) dan tidak dapat diterima kembali.`
       );
       return;
     }
 
-    const nis = form.nis.trim();
+    const nisPesantren = form.nisPesantren.trim().slice(0, FIELD_LIMITS.NIS_MAX);
+    const nisSekolahFormal = form.nisSekolahFormal
+      .trim()
+      .slice(0, FIELD_LIMITS.NIS_SEKOLAH_MAX);
     const namaLengkap = form.namaLengkap.trim();
     const kelasMarhalah = form.kelasMarhalah.trim();
 
-    if (!nis || !FIELD_LIMITS.ID_PATTERN.test(nis) || nis.length < 2) {
+    if (!nisPesantren || !FIELD_LIMITS.ID_PATTERN.test(nisPesantren) || nisPesantren.length < 2) {
       setFormStage(1);
-      setFormError('NIS/ID wajib diisi (minimal 2 karakter, huruf/angka/-/_).');
+      setFormError('NIS Pesantren wajib diisi (minimal 2 karakter, huruf/angka/-/_).');
       return;
     }
     if (namaLengkap.length < 2) {
@@ -446,8 +461,9 @@ export const SantriView: React.FC<SantriViewProps> = ({
     setSaving(true);
     try {
       if (editingSantri) {
-        const path = `santri/${editingSantri.id}`;
         await updateDoc(doc(db, 'santri', editingSantri.id), {
+          ...(isAdmin ? { nisPesantren } : {}),
+          nisSekolahFormal,
           namaLengkap: namaLengkap.slice(0, FIELD_LIMITS.NAMA_MAX),
           namaArab: form.namaArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
           jenisKelamin: form.jenisKelamin,
@@ -464,10 +480,12 @@ export const SantriView: React.FC<SantriViewProps> = ({
         });
         setToast({ message: `Data ${namaLengkap} diperbarui.`, tone: 'success' });
       } else {
-        const docId = `santri-${sanitizeIdSegment(nis)}-${Date.now().toString().slice(-4)}`;
+        const docId = `santri-${sanitizeIdSegment(nisPesantren)}-${Date.now().toString().slice(-4)}`;
         const isDikeluarkan = form.status === 'Dikeluarkan';
         await setDoc(doc(db, 'santri', docId), {
-          nis: nis.slice(0, FIELD_LIMITS.NIS_MAX),
+          nis: nisPesantren,
+          nisPesantren,
+          nisSekolahFormal,
           namaLengkap: namaLengkap.slice(0, FIELD_LIMITS.NAMA_MAX),
           namaArab: form.namaArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
           jenisKelamin: form.jenisKelamin,
@@ -577,7 +595,8 @@ export const SantriView: React.FC<SantriViewProps> = ({
     downloadCSV(
       'database-santri-maktab.csv',
       [
-        'NISN',
+        'NIS Pesantren',
+        'NIS Sekolah Formal',
         'Nama Lengkap',
         'Putra/Putri',
         'Jenjang',
@@ -590,7 +609,8 @@ export const SantriView: React.FC<SantriViewProps> = ({
         'Target Hafalan (Juz)',
       ],
       filteredSantri.map((s) => [
-        s.nis,
+        getSantriNisPesantren(s),
+        getSantriNisSekolahFormal(s) || '-',
         s.namaLengkap,
         s.jenisKelamin,
         s.jenjang || 'Madin',
@@ -714,7 +734,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari nama santri, NIS/ID, kelas, atau wali..."
+            placeholder="Cari nama, NIS Pesantren / Sekolah Formal, kelas, atau wali..."
             className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
           />
         </div>
@@ -801,7 +821,13 @@ export const SantriView: React.FC<SantriViewProps> = ({
                         {s.namaLengkap}
                       </p>
                       <p className="text-xs text-slate-500 truncate">
-                        <span className="font-mono tabular-nums">{s.nis}</span> · {s.jenjang || 'Madin'} / {s.kelasMarhalah}
+                        <span className="font-mono tabular-nums text-slate-700">
+                          {getSantriNisPesantren(s)}
+                        </span>{' '}
+                        · {s.jenjang || 'Madin'} / {s.kelasMarhalah}
+                      </p>
+                      <p className="text-[11px] text-slate-400 truncate font-mono tabular-nums">
+                        Sekolah: {getSantriNisSekolahFormal(s) || '-'}
                       </p>
                       <span
                         className={`inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded-full border ${meta.badgeClass}`}
@@ -827,7 +853,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
                     <th className="py-3 px-5">Nama Lengkap</th>
-                    <th className="py-3 px-4">NIS / ID</th>
+                    <th className="py-3 px-4">NIS Pesantren</th>
                     <th className="py-3 px-4">Jenjang / Kelas</th>
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-5 text-right">Aksi</th>
@@ -837,6 +863,8 @@ export const SantriView: React.FC<SantriViewProps> = ({
                   {filteredSantri.map((s) => {
                     const category = getSantriCategory(s);
                     const meta = SANTRI_CATEGORY_META[category];
+                    const nisPesantrenVal = getSantriNisPesantren(s);
+                    const nisSekolahVal = getSantriNisSekolahFormal(s);
                     return (
                       <tr
                         key={s.id}
@@ -856,8 +884,13 @@ export const SantriView: React.FC<SantriViewProps> = ({
                             </div>
                           )}
                         </td>
-                        <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
-                          {s.nis}
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <div className="font-mono tabular-nums text-xs text-slate-700">
+                            {nisPesantrenVal}
+                          </div>
+                          <div className="font-mono tabular-nums text-[11px] text-slate-400 mt-0.5">
+                            Sekolah: {nisSekolahVal || '-'}
+                          </div>
                         </td>
                         <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
                           <span>{s.jenjang || 'Madin'}</span>
@@ -918,7 +951,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 font-mono tabular-nums">
-                  {selectedSantri.nis} · {selectedSantri.jenjang || 'Madin'} / {selectedSantri.kelasMarhalah}
+                  {getSantriNisPesantren(selectedSantri)} · {selectedSantri.jenjang || 'Madin'} / {selectedSantri.kelasMarhalah}
                 </p>
               </div>
               <button
@@ -1003,6 +1036,18 @@ export const SantriView: React.FC<SantriViewProps> = ({
                   )}
 
                   <dl className="grid grid-cols-2 gap-x-4 gap-y-4 text-sm">
+                    <div>
+                      <dt className="text-xs text-slate-500">NIS Pesantren</dt>
+                      <dd className="font-mono text-xs font-medium text-slate-900 mt-1 tabular-nums">
+                        {getSantriNisPesantren(selectedSantri)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-slate-500">NIS Sekolah Formal</dt>
+                      <dd className="font-mono text-xs text-slate-700 mt-1 tabular-nums">
+                        {getSantriNisSekolahFormal(selectedSantri) || '-'}
+                      </dd>
+                    </div>
                     <div>
                       <dt className="text-xs text-slate-500">Jenjang / Kelas</dt>
                       <dd className="font-medium text-slate-900 mt-0.5">
@@ -1419,7 +1464,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
                   <div className="bg-red-50 border border-red-200 rounded-lg p-3 flex items-start gap-2.5 text-xs text-red-900">
                     <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
                     <p>
-                      <strong>Peringatan Daftar Merah:</strong> Data cocok dengan santri yang pernah dikeluarkan ({daftarMerahMatch.namaLengkap} · {daftarMerahMatch.nis}).
+                      <strong>Peringatan Daftar Merah:</strong> Data cocok dengan santri yang pernah dikeluarkan ({daftarMerahMatch.namaLengkap} · {getSantriNisPesantren(daftarMerahMatch)}).
                     </p>
                   </div>
                 )}
@@ -1461,7 +1506,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
                       <div>
                         <div className="flex items-center justify-between mb-1">
                           <label className="block text-xs font-medium text-slate-700">
-                            NIS / ID Unik *
+                            NIS Pesantren (Madin / TPQ) *
                           </label>
                           {!editingSantri && (
                             <button
@@ -1470,8 +1515,8 @@ export const SantriView: React.FC<SantriViewProps> = ({
                                 if (manualNisnMode) {
                                   setForm({
                                     ...form,
-                                    nis: generateNextNisnPPMT(
-                                      santriList.map((s) => s.nis),
+                                    nisPesantren: generateNextNisnPPMT(
+                                      santriList.map((s) => getSantriNisPesantren(s)),
                                       PONDOK_CODE,
                                       nisnDate
                                     ),
@@ -1490,9 +1535,9 @@ export const SantriView: React.FC<SantriViewProps> = ({
                           required
                           readOnly={Boolean(editingSantri) || !manualNisnMode}
                           disabled={Boolean(editingSantri)}
-                          value={form.nis}
+                          value={form.nisPesantren}
                           onChange={(e) =>
-                            setForm({ ...form, nis: e.target.value.toUpperCase() })
+                            setForm({ ...form, nisPesantren: e.target.value.toUpperCase() })
                           }
                           placeholder="PPMT010120260001"
                           className={`w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700 ${
@@ -1667,10 +1712,29 @@ export const SantriView: React.FC<SantriViewProps> = ({
                       </div>
                     </div>
 
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        NIS Sekolah Formal (Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={FIELD_LIMITS.NIS_SEKOLAH_MAX}
+                        value={form.nisSekolahFormal}
+                        onChange={(e) =>
+                          setForm({ ...form, nisSekolahFormal: e.target.value })
+                        }
+                        placeholder="Boleh kosong dulu — teks/angka bebas saat sudah diterima"
+                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                      />
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Terpisah dari NIS Pesantren. Dapat dilengkapi kapan saja tanpa menghambat penyimpanan data.
+                      </p>
+                    </div>
+
                     {!editingSantri && (
                       <div>
                         <label className="block text-xs font-medium text-slate-700 mb-1">
-                          Tanggal Masuk (untuk format NISN otomatis)
+                          Tanggal Masuk (untuk format NIS Pesantren otomatis)
                         </label>
                         <input
                           type="date"
@@ -1681,8 +1745,8 @@ export const SantriView: React.FC<SantriViewProps> = ({
                             if (!manualNisnMode && val) {
                               setForm({
                                 ...form,
-                                nis: generateNextNisnPPMT(
-                                  santriList.map((s) => s.nis),
+                                nisPesantren: generateNextNisnPPMT(
+                                  santriList.map((s) => getSantriNisPesantren(s)),
                                   PONDOK_CODE,
                                   val
                                 ),

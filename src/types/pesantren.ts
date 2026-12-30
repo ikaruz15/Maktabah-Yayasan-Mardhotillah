@@ -217,6 +217,7 @@ export const FIELD_LIMITS = {
   ID_PATTERN: /^[a-zA-Z0-9_-]+$/,
   USERNAME_PATTERN: /^[a-z0-9._-]+$/,
   NIS_MAX: 32,
+  NIS_SEKOLAH_MAX: 40,
   NAMA_MAX: 120,
   KELAS_MAX: 60,
   ASRAMA_MAX: 60,
@@ -274,6 +275,8 @@ export interface StaffAdmin {
 export interface Santri {
   id: string;
   nis: string;
+  nisPesantren?: string;
+  nisSekolahFormal?: string;
   namaLengkap: string;
   namaArab?: string;
   jenisKelamin: JenisKelamin;

@@ -165,6 +165,8 @@ export async function seedSamplePesantrenData(
     for (const s of sampleSantri) {
       masterBatch.set(doc(db, 'santri', s.id), {
         nis: s.nis,
+        nisPesantren: s.nis,
+        nisSekolahFormal: '',
         namaLengkap: s.namaLengkap,
         jenisKelamin: s.jenisKelamin,
         jenjang: s.jenjang,

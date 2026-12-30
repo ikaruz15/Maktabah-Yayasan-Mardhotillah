@@ -15,6 +15,7 @@ import {
   JENJANG_LIST,
   JENJANG_RUBRICS,
 } from '../lib/jenjangConfig';
+import { matchesSantriDualNis } from '../lib/santriStatus';
 import {
   DEFAULT_KKM,
   DirosahItem,
@@ -342,7 +343,7 @@ export const PortalWaliView: React.FC<PortalWaliViewProps> = ({
       .filter(
         (s) =>
           s.namaLengkap.toLowerCase().includes(q) ||
-          s.nis.toLowerCase().includes(q)
+          matchesSantriDualNis(s, q)
       )
       .slice(0, 12);
   }, [searchableSantri, searchQuery]);

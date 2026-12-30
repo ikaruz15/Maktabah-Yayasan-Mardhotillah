@@ -85,6 +85,16 @@
           "maxLength": 32,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "nisPesantren": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Internal pesantren student ID for Madin and TPQ workflows (falls back to legacy nis if absent)."
+        },
+        "nisSekolahFormal": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional formal school student ID (free text/digits, may be empty until format is available)."
+        },
         "namaLengkap": {
           "type": "string",
           "minLength": 2,

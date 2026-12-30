@@ -119,3 +119,39 @@ export function parseRupiahDigits(raw: string): number {
   if (!digits) return 0;
   return Number(digits);
 }
+
+/**
+ * Returns the primary pesantren NIS (Madin/TPQ), safely falling back to legacy `nis`.
+ */
+export function getSantriNisPesantren(
+  santri: Pick<Santri, 'nis' | 'nisPesantren'>
+): string {
+  const explicit = santri.nisPesantren?.trim();
+  return explicit || santri.nis || '';
+}
+
+/**
+ * Returns the optional formal school NIS (trimmed), or empty string if not set yet.
+ */
+export function getSantriNisSekolahFormal(
+  santri: Pick<Santri, 'nisSekolahFormal'>
+): string {
+  return santri.nisSekolahFormal?.trim() || '';
+}
+
+/**
+ * Matches a search query against a student's name, Arabic name, class, wali,
+ * and both separate IDs (nisPesantren / legacy nis and nisSekolahFormal).
+ */
+export function matchesSantriDualNis(
+  santri: Pick<Santri, 'nis' | 'nisPesantren' | 'nisSekolahFormal'>,
+  queryLower: string
+): boolean {
+  if (!queryLower) return true;
+  return (
+    santri.nis.toLowerCase().includes(queryLower) ||
+    getSantriNisPesantren(santri).toLowerCase().includes(queryLower) ||
+    getSantriNisSekolahFormal(santri).toLowerCase().includes(queryLower)
+  );
+}
+
