@@ -5,6 +5,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   CheckCircle2,
@@ -13,12 +14,15 @@ import {
   Edit3,
   FileSpreadsheet,
   Plus,
+  Save,
   Search,
   ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
 import { BatchUploadModal } from './BatchUploadModal';
+import { IslamicLoadingState } from './IslamicLoadingState';
+import { StatusToast } from './StatusToast';
 import { TAFTISAN_TEMPLATE_SPEC, validateTaftisanBatch } from '../lib/batchImport';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
@@ -140,6 +144,9 @@ export const TaftisanKitabView: React.FC<TaftisanKitabViewProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [batchUploadOpen, setBatchUploadOpen] = useState(false);
+  const [inlineScores, setInlineScores] = useState<Record<string, string>>({});
+  const [savingBatch, setSavingBatch] = useState(false);
+  const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
 
   const activeSantri = useMemo(
     () =>
@@ -363,6 +370,7 @@ export const TaftisanKitabView: React.FC<TaftisanKitabViewProps> = ({
         });
       }
       setEditingRow(null);
+      setToast({ message: 'Nilai taftisan tersimpan.', tone: 'success' });
     } catch (error) {
       handleFirestoreError(
         error,
@@ -371,6 +379,82 @@ export const TaftisanKitabView: React.FC<TaftisanKitabViewProps> = ({
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const dirtyInlineCount = useMemo(
+    () => Object.values(inlineScores).filter((v) => v.trim() !== '').length,
+    [inlineScores]
+  );
+
+  const handleSaveAllInline = async () => {
+    const rowByDocId = new Map<string, TaftisanRow>();
+    visibleRows.forEach((r) => rowByDocId.set(r.docId, r));
+
+    const ops: Array<{ row: TaftisanRow; score: number }> = [];
+    for (const [docId, rawVal] of Object.entries(inlineScores)) {
+      if (rawVal.trim() === '') continue;
+      const row = rowByDocId.get(docId);
+      if (!row || !canEditRow(row) || !docId || docId.length > 128) continue;
+      const parsed = Number(rawVal);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+        setToast({
+          message: `Nilai taftisan ${row.santri.namaLengkap} harus antara 0–100.`,
+          tone: 'error',
+        });
+        return;
+      }
+      ops.push({ row, score: parsed });
+    }
+    if (ops.length === 0) return;
+
+    setSavingBatch(true);
+    try {
+      const CHUNK = 350;
+      for (let i = 0; i < ops.length; i += CHUNK) {
+        const chunk = ops.slice(i, i + CHUNK);
+        const batch = writeBatch(db);
+        for (const item of chunk) {
+          const ref = doc(db, 'taftisanKitab', item.row.docId);
+          if (item.row.taftisan) {
+            batch.update(ref, {
+              santriNama: item.row.santri.namaLengkap.slice(0, 120),
+              dirosahNama: item.row.dirosah.nama.slice(0, 120),
+              jenjang: item.row.santri.jenjang || 'Madin',
+              kelasMarhalah: item.row.santri.kelasMarhalah.slice(0, 60),
+              nilaiTaftisan: item.score,
+              statusKitab: item.row.taftisan.statusKitab || 'Lengkap',
+              catatan: (item.row.taftisan.catatan || '').slice(0, 250),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            batch.set(ref, {
+              santriId: item.row.santri.id,
+              santriNama: item.row.santri.namaLengkap.slice(0, 120),
+              dirosahId: item.row.dirosah.id,
+              dirosahNama: item.row.dirosah.nama.slice(0, 120),
+              jenjang: item.row.santri.jenjang || 'Madin',
+              kelasMarhalah: item.row.santri.kelasMarhalah.slice(0, 60),
+              periodeKey,
+              nilaiTaftisan: item.score,
+              statusKitab: 'Lengkap',
+              catatan: '',
+              pondokId: activePondokId || 'default',
+              createdBy: currentUserUid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+        await batch.commit();
+      }
+      setInlineScores({});
+      setToast({ message: `${ops.length} nilai taftisan berhasil disimpan.`, tone: 'success' });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'taftisanKitab');
+      setToast({ message: 'Gagal menyimpan sebagian nilai taftisan.', tone: 'error' });
+    } finally {
+      setSavingBatch(false);
     }
   };
 
@@ -478,9 +562,9 @@ export const TaftisanKitabView: React.FC<TaftisanKitabViewProps> = ({
         )}
       </div>
 
-      {/* Filter Bar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-        <div className="relative lg:col-span-2">
+      {/* Compact 1-Row Filter Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap lg:flex-nowrap items-center gap-2.5">
+        <div className="relative flex-1 min-w-[200px]">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -556,20 +640,38 @@ export const TaftisanKitabView: React.FC<TaftisanKitabViewProps> = ({
         </div>
       ) : (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
-            <div className="text-xs text-slate-600">
-              Menampilkan <strong className="text-slate-900 tabular-nums">{visibleRows.length}</strong> dari{' '}
-              <strong className="text-slate-900 tabular-nums">{allRows.length}</strong> pasangan santri × dirosah
+          <div className="px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-slate-600 tabular-nums">
+              Menampilkan <strong className="text-slate-900">{visibleRows.length}</strong> dari{' '}
+              <strong className="text-slate-900">{allRows.length}</strong> baris
             </div>
-            {statusFilter !== 'all' && (
+            <div className="flex items-center gap-2">
+              {statusFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('all')}
+                  className="text-xs font-medium text-teal-700 hover:text-teal-800 cursor-pointer"
+                >
+                  Semua status
+                </button>
+              )}
+              {savingBatch && (
+                <IslamicLoadingState variant="inline" label="Menyimpan..." />
+              )}
               <button
                 type="button"
-                onClick={() => setStatusFilter('all')}
-                className="text-xs font-medium text-teal-700 hover:text-teal-800 cursor-pointer"
+                disabled={savingBatch || dirtyInlineCount === 0}
+                onClick={handleSaveAllInline}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-45 rounded-lg cursor-pointer whitespace-nowrap"
               >
-                Tampilkan semua status
+                <Save className="w-3.5 h-3.5" />
+                {savingBatch
+                  ? 'Menyimpan...'
+                  : dirtyInlineCount > 0
+                    ? `Simpan Semua (${dirtyInlineCount})`
+                    : 'Simpan Semua'}
               </button>
-            )}
+            </div>
           </div>
 
           {visibleRows.length === 0 ? (
@@ -701,16 +803,34 @@ export const TaftisanKitabView: React.FC<TaftisanKitabViewProps> = ({
                               </div>
                             )}
                           </td>
-                          <td className="py-3 px-4 text-center">
-                            {row.taftisan ? (
-                              <div className="inline-flex flex-col items-center">
-                                <span className="font-mono font-bold text-slate-900 tabular-nums">
-                                  {row.taftisan.nilaiTaftisan}
-                                </span>
-                                <span className="text-[10px] text-slate-500">
-                                  {row.taftisan.statusKitab || 'Lengkap'}
-                                </span>
-                              </div>
+                          <td className="py-2.5 px-4 text-center">
+                            {editable ? (
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                step="any"
+                                aria-label={`Nilai taftisan ${row.santri.namaLengkap}`}
+                                value={
+                                  inlineScores[row.docId] !== undefined
+                                    ? inlineScores[row.docId]
+                                    : row.taftisan
+                                      ? String(row.taftisan.nilaiTaftisan)
+                                      : ''
+                                }
+                                onChange={(e) =>
+                                  setInlineScores((prev) => ({
+                                    ...prev,
+                                    [row.docId]: e.target.value,
+                                  }))
+                                }
+                                placeholder="0–100"
+                                className="w-20 px-2 py-1 text-center text-sm font-mono tabular-nums border border-slate-200 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                              />
+                            ) : row.taftisan ? (
+                              <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                                {row.taftisan.nilaiTaftisan}
+                              </span>
                             ) : (
                               <span className="text-slate-400 text-xs">—</span>
                             )}
@@ -925,6 +1045,11 @@ export const TaftisanKitabView: React.FC<TaftisanKitabViewProps> = ({
           }
         />
       )}
+      <StatusToast
+        message={toast?.message || null}
+        tone={toast?.tone}
+        onDismiss={() => setToast(null)}
+      />
     </div>
   );
 };

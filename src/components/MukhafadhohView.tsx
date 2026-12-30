@@ -5,16 +5,20 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   BookMarked,
   CheckCircle2,
   Edit3,
   Plus,
+  Save,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
+import { IslamicLoadingState } from './IslamicLoadingState';
+import { StatusToast } from './StatusToast';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   averageNumericScores,
@@ -83,12 +87,18 @@ export const MukhafadhohView: React.FC<MukhafadhohViewProps> = ({
   const tahunAjaran = akademikConfig?.tahunAjaranAktif || DEFAULT_TAHUN_AJARAN;
   const semester = akademikConfig?.semesterAktif || DEFAULT_SEMESTER;
 
-  const [activeTab, setActiveTab] = useState<'log' | 'rekap'>('log');
+  const [activeTab, setActiveTab] = useState<'log' | 'cepat' | 'rekap'>('log');
   const [jenjangFilter, setJenjangFilter] = useState<string>(
     userJenjangAkses === 'Semua' ? activeScope : userJenjangAkses
   );
   const [kelasFilter, setKelasFilter] = useState<string>('Semua');
   const [searchQuery, setSearchQuery] = useState('');
+  const [batchDirosahId, setBatchDirosahId] = useState('');
+  const [batchTargetHad, setBatchTargetHad] = useState('20');
+  const [batchSatuanHad, setBatchSatuanHad] = useState<SatuanHad>('bait');
+  const [batchCapaian, setBatchCapaian] = useState<Record<string, string>>({});
+  const [savingBatch, setSavingBatch] = useState(false);
+  const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
 
   // Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -332,6 +342,7 @@ export const MukhafadhohView: React.FC<MukhafadhohViewProps> = ({
         });
       }
       setModalOpen(false);
+      setToast({ message: 'Setoran mukhafadhoh tersimpan.', tone: 'success' });
     } catch (error) {
       handleFirestoreError(
         error,
@@ -340,6 +351,85 @@ export const MukhafadhohView: React.FC<MukhafadhohViewProps> = ({
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSaveBatchMukhafadhoh = async () => {
+    const selectedDirosah =
+      scopedDirosah.find((d) => d.id === batchDirosahId) || scopedDirosah[0];
+    if (!selectedDirosah) {
+      setToast({ message: 'Pilih dirosah / kitab terlebih dahulu.', tone: 'error' });
+      return;
+    }
+    const targetNum = Number(batchTargetHad);
+    if (!Number.isFinite(targetNum) || targetNum <= 0) {
+      setToast({ message: 'Target had harus lebih dari 0.', tone: 'error' });
+      return;
+    }
+
+    const entries = Object.entries(batchCapaian).filter(([, val]) => val.trim() !== '');
+    if (entries.length === 0) return;
+
+    const batchRows = activeSantri.filter((s) => kelasFilter === 'Semua' || s.kelasMarhalah === kelasFilter);
+    const santriMap = new Map(batchRows.map((s) => [s.id, s]));
+
+    const ops: Array<{ santri: Santri; capaian: number; nilai: number }> = [];
+    for (const [sid, rawVal] of entries) {
+      const santri = santriMap.get(sid);
+      if (!santri) continue;
+      const cap = Number(rawVal);
+      if (!Number.isFinite(cap) || cap < 0) {
+        setToast({ message: `Capaian had untuk ${santri.namaLengkap} tidak valid.`, tone: 'error' });
+        return;
+      }
+      ops.push({ santri, capaian: cap, nilai: hitungNilaiMukhafadhoh(cap, targetNum) });
+    }
+    if (ops.length === 0) return;
+
+    setSavingBatch(true);
+    try {
+      const today = getTodayISO();
+      const CHUNK = 350;
+      for (let i = 0; i < ops.length; i += CHUNK) {
+        const chunk = ops.slice(i, i + CHUNK);
+        const batch = writeBatch(db);
+        for (const item of chunk) {
+          const docId = generateDocId('mkh');
+          batch.set(doc(db, 'setoranMukhafadhoh', docId), {
+            santriId: item.santri.id,
+            santriNama: item.santri.namaLengkap.slice(0, 120),
+            dirosahId: selectedDirosah.id,
+            dirosahNama: selectedDirosah.nama.slice(0, 120),
+            jenjang: item.santri.jenjang || 'Madin',
+            kelasMarhalah: item.santri.kelasMarhalah.slice(0, 60),
+            tanggalSetoran: today,
+            tahunAjaran,
+            semester,
+            namaKitab: selectedDirosah.nama.slice(0, 120),
+            namaKitabArab: (selectedDirosah.namaArab || '').slice(0, 180),
+            rentangMateri: '',
+            capaianHad: item.capaian,
+            targetHad: targetNum,
+            satuanHad: batchSatuanHad,
+            nilaiProporsional: item.nilai,
+            kualitasKelancaran: 'Jayyid',
+            catatan: '',
+            disetujuiWali: false,
+            pondokId: activePondokId || 'default',
+            createdBy: currentUserUid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
+      setBatchCapaian({});
+      setToast({ message: `${ops.length} setoran mukhafadhoh tersimpan.`, tone: 'success' });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'setoranMukhafadhoh');
+      setToast({ message: 'Gagal menyimpan setoran massal.', tone: 'error' });
+    } finally {
+      setSavingBatch(false);
     }
   };
 
@@ -386,21 +476,30 @@ export const MukhafadhohView: React.FC<MukhafadhohViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex bg-slate-100 p-1 rounded-xl">
+          <div className="inline-flex bg-slate-100 p-1 rounded-lg">
             <button
               type="button"
               onClick={() => setActiveTab('log')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
-                activeTab === 'log' ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-600'
+              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+                activeTab === 'log' ? 'bg-white text-slate-900 border border-slate-200' : 'text-slate-600'
               }`}
             >
               Log Setoran
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('cepat')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+                activeTab === 'cepat' ? 'bg-white text-slate-900 border border-slate-200' : 'text-slate-600'
+              }`}
+            >
+              Input Cepat
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('rekap')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
-                activeTab === 'rekap' ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-600'
+              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+                activeTab === 'rekap' ? 'bg-white text-slate-900 border border-slate-200' : 'text-slate-600'
               }`}
             >
               Rekap Rata-Rata
@@ -410,7 +509,7 @@ export const MukhafadhohView: React.FC<MukhafadhohViewProps> = ({
             type="button"
             disabled={scopedDirosah.length === 0 || activeSantri.length === 0}
             onClick={openCreate}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             Catat Setoran
@@ -418,31 +517,24 @@ export const MukhafadhohView: React.FC<MukhafadhohViewProps> = ({
         </div>
       </div>
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500 font-medium">Total Setoran ({semester})</p>
-          <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-            {overallStats.total}
-          </p>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500 font-medium">Rata-Rata Proporsional</p>
-          <p className="text-2xl font-bold font-mono tabular-nums text-teal-800 mt-1">
-            {overallStats.avgScore ?? '—'}
-          </p>
-        </div>
-        <div className="bg-white border border-emerald-200 rounded-xl p-4">
-          <p className="text-xs text-emerald-800 font-medium">Disetujui Wali Kelas</p>
-          <p className="text-2xl font-bold font-mono tabular-nums text-emerald-950 mt-1">
-            {overallStats.verified}/{overallStats.total}
-          </p>
-        </div>
+      {/* Subtle Inline Summary Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 tabular-nums">
+        <span>
+          Total setoran ({semester}): <strong className="text-slate-900">{overallStats.total}</strong>
+        </span>
+        <span className="text-slate-300">·</span>
+        <span>
+          Rata-rata mukhafadhoh: <strong className="text-teal-800">{overallStats.avgScore ?? '—'}</strong>
+        </span>
+        <span className="text-slate-300">·</span>
+        <span>
+          Disetujui wali: <strong className="text-emerald-800">{overallStats.verified}/{overallStats.total}</strong>
+        </span>
       </div>
 
-      {/* Filters */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="relative lg:col-span-2">
+      {/* Compact 1-Row Filter Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap lg:flex-nowrap items-center gap-2.5">
+        <div className="relative flex-1 min-w-[200px]">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -614,6 +706,123 @@ export const MukhafadhohView: React.FC<MukhafadhohViewProps> = ({
               </table>
             </div>
           )}
+        </div>
+      ) : activeTab === 'cepat' ? (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={batchDirosahId || scopedDirosah[0]?.id || ''}
+                onChange={(e) => {
+                  setBatchDirosahId(e.target.value);
+                  const d = scopedDirosah.find((x) => x.id === e.target.value);
+                  if (d?.hadMukhafadhoh) setBatchTargetHad(String(d.hadMukhafadhoh));
+                  if (d?.satuanHad) setBatchSatuanHad(d.satuanHad);
+                }}
+                aria-label="Kitab atau Dirosah"
+                className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+              >
+                {scopedDirosah.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.nama}
+                  </option>
+                ))}
+              </select>
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                Target Had
+                <input
+                  type="number"
+                  min={1}
+                  value={batchTargetHad}
+                  onChange={(e) => setBatchTargetHad(e.target.value)}
+                  className="w-16 px-2 py-1 text-xs font-mono tabular-nums border border-slate-200 rounded-md"
+                />
+              </label>
+              <select
+                value={batchSatuanHad}
+                onChange={(e) => setBatchSatuanHad(e.target.value as SatuanHad)}
+                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+              >
+                {SATUAN_HAD_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              {savingBatch && (
+                <IslamicLoadingState variant="inline" label="Menyimpan..." />
+              )}
+              <button
+                type="button"
+                disabled={
+                  savingBatch ||
+                  Object.values(batchCapaian).filter((v) => v.trim() !== '').length === 0
+                }
+                onClick={handleSaveBatchMukhafadhoh}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-45 rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {savingBatch ? 'Menyimpan...' : 'Simpan Semua'}
+              </button>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+                  <th className="py-2.5 px-5">Santri</th>
+                  <th className="py-2.5 px-4">Kelas</th>
+                  <th className="py-2.5 px-4 text-center w-36">Capaian ({batchSatuanHad})</th>
+                  <th className="py-2.5 px-5 text-right">Nilai Proporsional</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {activeSantri
+                  .filter((s) => kelasFilter === 'Semua' || s.kelasMarhalah === kelasFilter)
+                  .slice(0, 120)
+                  .map((s) => {
+                    const val = batchCapaian[s.id] ?? '';
+                    const num = val.trim() !== '' ? Number(val) : NaN;
+                    const calc =
+                      Number.isFinite(num) && Number(batchTargetHad) > 0
+                        ? hitungNilaiMukhafadhoh(num, Number(batchTargetHad))
+                        : null;
+                    return (
+                      <tr key={s.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-5 font-medium text-slate-900">
+                          {s.namaLengkap}
+                        </td>
+                        <td className="py-2.5 px-4 text-xs text-slate-500">
+                          {s.jenjang || 'Madin'} / {s.kelasMarhalah}
+                        </td>
+                        <td className="py-2.5 px-4 text-center">
+                          <input
+                            type="number"
+                            min={0}
+                            step="any"
+                            aria-label={`Capaian had ${s.namaLengkap}`}
+                            value={val}
+                            onChange={(e) =>
+                              setBatchCapaian((prev) => ({
+                                ...prev,
+                                [s.id]: e.target.value,
+                              }))
+                            }
+                            placeholder={`/${batchTargetHad}`}
+                            className="w-24 px-2 py-1 text-center text-sm font-mono tabular-nums border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                          />
+                        </td>
+                        <td className="py-2.5 px-5 text-right font-mono tabular-nums text-sm font-medium text-teal-800">
+                          {calc !== null ? calc : '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
         </div>
       ) : (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -905,6 +1114,11 @@ export const MukhafadhohView: React.FC<MukhafadhohViewProps> = ({
           </div>
         </div>
       )}
+      <StatusToast
+        message={toast?.message || null}
+        tone={toast?.tone}
+        onDismiss={() => setToast(null)}
+      />
     </div>
   );
 };

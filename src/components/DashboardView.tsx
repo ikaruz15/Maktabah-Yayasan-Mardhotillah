@@ -224,15 +224,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Wali Kelas Shortcut Banner */}
       {userKelasWali.length > 0 && (
-        <div className="bg-teal-50/80 border border-teal-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-          <div className="text-xs sm:text-sm text-teal-950">
-            <span className="font-semibold">Tugas Wali Kelas:</span>{' '}
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <div className="text-xs sm:text-sm text-slate-700">
+            <span className="font-semibold text-slate-900">Wali Kelas:</span>{' '}
             <span>{userKelasWali.join(', ')}</span>
           </div>
           <button
             type="button"
             onClick={() => onNavigate('waliKelas')}
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-teal-700 hover:text-teal-800 whitespace-nowrap shrink-0 cursor-pointer"
           >
             Buka Meja Wali Kelas
             <ArrowRight className="w-3.5 h-3.5" />
@@ -275,71 +275,71 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       )}
 
-      {/* 4-Column KPI Strip */}
+      {/* 4-Column Flat Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-1.5 sm:space-y-2">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-1">
           <div className="flex items-center justify-between text-slate-500 gap-2">
             <span className="text-xs font-medium truncate">Santri Aktif</span>
-            <Users className="w-4 h-4 text-slate-400 shrink-0" />
+            <Users className="w-4 h-4 text-slate-300 shrink-0" />
           </div>
-          <div className="text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
+          <div className="text-xl sm:text-2xl font-semibold text-slate-900 tabular-nums">
             {santriAktif.length}
           </div>
-          <p className="text-[11px] sm:text-xs text-slate-500 tabular-nums truncate">
-            {menetapCount} menetap · {kalongCount} kalong
-            {daftarMerahCount > 0 ? ` · ${daftarMerahCount} daftar merah` : ''}
+          <p className="text-xs text-slate-500 tabular-nums truncate">
+            {menetapCount} mukim · {kalongCount} kalong
+            {daftarMerahCount > 0 ? ` · ${daftarMerahCount} keluar` : ''}
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-1.5 sm:space-y-2">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-1">
           <div className="flex items-center justify-between text-slate-500 gap-2">
             <span className="text-xs font-medium truncate">Kehadiran Hari Ini</span>
-            <CalendarCheck className="w-4 h-4 text-slate-400 shrink-0" />
+            <CalendarCheck className="w-4 h-4 text-slate-300 shrink-0" />
           </div>
-          <div className="text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
+          <div className="text-xl sm:text-2xl font-semibold text-slate-900 tabular-nums">
             {absensiHariIni.length > 0 ? `${persentaseHadir}%` : '—'}
           </div>
-          <p className="text-[11px] sm:text-xs text-slate-500 tabular-nums truncate">
+          <p className="text-xs text-slate-500 tabular-nums truncate">
             {hadirHariIni} hadir dari {absensiHariIni.length}
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-1.5 sm:space-y-2">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-1">
           <div className="flex items-center justify-between text-slate-500 gap-2">
             <span className="text-xs font-medium truncate">Laporan (Bulan Ini)</span>
-            <BookOpen className="w-4 h-4 text-slate-400 shrink-0" />
+            <BookOpen className="w-4 h-4 text-slate-300 shrink-0" />
           </div>
-          <div className="text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
+          <div className="text-xl sm:text-2xl font-semibold text-slate-900 tabular-nums">
             {laporanBulanIni.length}
           </div>
-          <p className="text-[11px] sm:text-xs text-slate-500 tabular-nums truncate">
+          <p className="text-xs text-slate-500 tabular-nums truncate">
             Total {scopedLaporan.length} tersimpan
           </p>
         </div>
 
         {canAccessPayroll ? (
-          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-1.5 sm:space-y-2">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-1">
             <div className="flex items-center justify-between text-slate-500 gap-2">
               <span className="text-xs font-medium truncate">Penggajian Bulan Ini</span>
-              <Wallet className="w-4 h-4 text-slate-400 shrink-0" />
+              <Wallet className="w-4 h-4 text-slate-300 shrink-0" />
             </div>
-            <div className="text-lg sm:text-2xl font-bold text-slate-900 font-mono tabular-nums truncate">
+            <div className="text-lg sm:text-2xl font-semibold text-slate-900 font-mono tabular-nums truncate">
               {formatRupiah(totalNominalGaji)}
             </div>
-            <p className="text-[11px] sm:text-xs text-slate-500 tabular-nums truncate">
+            <p className="text-xs text-slate-500 tabular-nums truncate">
               {gajiDibayarCount}/{gajiBulanIni.length} slip · {pengajarCount} pengajar
             </p>
           </div>
         ) : (
-          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-1.5 sm:space-y-2">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-1">
             <div className="flex items-center justify-between text-slate-500 gap-2">
               <span className="text-xs font-medium truncate">Rata-rata Nilai</span>
-              <BookOpen className="w-4 h-4 text-slate-400 shrink-0" />
+              <BookOpen className="w-4 h-4 text-slate-300 shrink-0" />
             </div>
-            <div className="text-xl sm:text-2xl font-bold text-slate-900 font-mono tabular-nums">
+            <div className="text-xl sm:text-2xl font-semibold text-slate-900 font-mono tabular-nums">
               {avgSkorBulanIni > 0 ? avgSkorBulanIni : '—'}
             </div>
-            <p className="text-[11px] sm:text-xs text-slate-500 truncate">
+            <p className="text-xs text-slate-500 truncate">
               Lingkup {getJenjangLabel(userJenjangAkses)}
             </p>
           </div>

@@ -40,6 +40,7 @@ import { BankSoalView } from './components/BankSoalView';
 import { BantuanQnaModal } from './components/BantuanQnaModal';
 import { DashboardView } from './components/DashboardView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { IslamicLoadingState } from './components/IslamicLoadingState';
 import { LoginScreen } from './components/LoginScreen';
 import { MukhafadhohView } from './components/MukhafadhohView';
 import { NilaiAkhlakMingguanView } from './components/NilaiAkhlakMingguanView';
@@ -94,23 +95,23 @@ import {
 } from './types/pesantren';
 
 const MODULE_TITLES: Record<ActiveModule, string> = {
-  dashboard: 'Pantauan Cepat',
+  dashboard: 'Dashboard Utama',
   waliKelas: 'Meja Wali Kelas',
-  taftisan: 'Taftisan Kitab',
+  taftisan: 'Taftisan & Kartu',
   akhlakMingguan: 'Akhlak Mingguan',
   mukhafadhoh: 'Mukhafadhoh',
-  akademik: 'Laporan Belajar Santri',
-  raport: 'Raport PDF',
-  transkrip: 'Transkrip Nilai Dirosah',
-  syahadah: 'Ijazah & Syahadah',
-  alumniSyahadah: 'Layanan Alumni (Syahadah)',
-  bankSoal: 'Bank Soal & Template',
+  akademik: 'Input Nilai & KKM',
+  raport: 'Raport',
+  transkrip: 'Transkrip Nilai',
+  syahadah: 'Syahadah',
+  alumniSyahadah: 'Layanan Alumni',
+  bankSoal: 'Bank Soal',
   absensi: 'Absensi Santri',
   absensiGuru: 'Absensi Guru',
   waliPortal: 'Hasil Belajar (Wali)',
   santri: 'Database Santri',
-  penggajian: 'Pengajar & Penggajian',
-  staf: 'Otorisasi Staf',
+  penggajian: 'Penggajian Pengajar',
+  staf: 'Akses Staf',
 };
 
 function MainWorkspace() {
@@ -908,9 +909,11 @@ function MainWorkspace() {
 
   if (!authReady || authCheckingRole) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="text-sm text-slate-500">Memeriksa sesi staf...</div>
-      </div>
+      <IslamicLoadingState
+        variant="fullscreen"
+        label="Memeriksa sesi staf..."
+        onRetry={() => window.location.reload()}
+      />
     );
   }
 
@@ -952,65 +955,180 @@ function MainWorkspace() {
     );
   }
 
-  const navItems: Array<{
+  type NavItemDef = {
     id: ActiveModule;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
-    adminOnly?: boolean;
-    payrollOnly?: boolean;
-    waliOnly?: boolean;
     inDev?: boolean;
-  }> = isAsatidz
-    ? [
-        ...(userKelasWali.length > 0
+  };
+
+  type NavGroupDef = {
+    id: string;
+    title: string;
+    items: NavItemDef[];
+  };
+
+  const scopeTitleSuffix =
+    activeScope === 'TPQ' ? "TPQ" : activeScope === 'Sekolah' ? 'Sekolah' : 'Madin';
+
+  const navGroups: NavGroupDef[] = [
+    {
+      id: 'ringkasan',
+      title: 'Ringkasan',
+      items: [
+        { id: 'dashboard', label: 'Dashboard Utama', icon: LayoutDashboard },
+        ...(userKelasWali.length > 0 || isAdmin
           ? [{ id: 'waliKelas' as ActiveModule, label: 'Meja Wali Kelas', icon: UserCheck }]
           : []),
-        { id: 'akademik', label: 'Input Nilai Dirosah', icon: BookOpen },
-        { id: 'taftisan', label: 'Taftisan Kitab', icon: ClipboardCheck },
+      ],
+    },
+    {
+      id: 'santri',
+      title: 'Santri',
+      items: [
+        { id: 'santri', label: isAdmin ? 'Database Santri' : 'Daftar Santri', icon: Database },
+        { id: 'absensi', label: 'Absensi Santri', icon: CalendarCheck },
+      ],
+    },
+    {
+      id: 'akademik',
+      title: `Akademik ${scopeTitleSuffix}`,
+      items: [
+        { id: 'akademik', label: 'Input Nilai & KKM', icon: BookOpen },
         { id: 'akhlakMingguan', label: 'Akhlak Mingguan', icon: HeartHandshake },
         { id: 'mukhafadhoh', label: 'Mukhafadhoh', icon: BookMarked },
-        { id: 'raport', label: 'Raport PDF', icon: FileText },
+        { id: 'taftisan', label: 'Taftisan & Kartu', icon: ClipboardCheck },
+        { id: 'bankSoal', label: 'Bank Soal', icon: ClipboardList },
+      ],
+    },
+    {
+      id: 'dokumen',
+      title: 'Dokumen & Alumni',
+      items: [
+        { id: 'raport', label: 'Raport', icon: FileText },
         { id: 'transkrip', label: 'Transkrip Nilai', icon: ScrollText },
         { id: 'syahadah', label: 'Syahadah', icon: Award },
         { id: 'alumniSyahadah', label: 'Layanan Alumni', icon: Users },
-        { id: 'bankSoal', label: 'Bank Soal', icon: ClipboardList },
-        { id: 'absensi', label: 'Absensi Santri', icon: CalendarCheck },
-        { id: 'absensiGuru', label: 'Absensi Guru', icon: UserCheck, inDev: true },
-        { id: 'waliPortal', label: 'Hasil Belajar (Wali)', icon: GraduationCap, inDev: true },
-        { id: 'santri', label: 'Daftar Santri', icon: Database },
-        { id: 'dashboard', label: 'Ringkasan Saya', icon: LayoutDashboard },
-      ]
-    : [
-        { id: 'dashboard', label: 'Pantauan Cepat', icon: LayoutDashboard },
-        ...(isAdmin ? [{ id: 'waliKelas' as ActiveModule, label: 'Meja Wali Kelas', icon: UserCheck }] : []),
-        { id: 'taftisan', label: 'Taftisan Kitab', icon: ClipboardCheck },
-        { id: 'akhlakMingguan', label: 'Akhlak Mingguan', icon: HeartHandshake },
-        { id: 'mukhafadhoh', label: 'Mukhafadhoh', icon: BookMarked },
-        { id: 'akademik', label: 'Laporan Belajar', icon: BookOpen },
-        { id: 'raport', label: 'Raport PDF', icon: FileText },
-        { id: 'transkrip', label: 'Transkrip Nilai', icon: ScrollText },
-        { id: 'syahadah', label: 'Syahadah', icon: Award },
-        { id: 'alumniSyahadah', label: 'Layanan Alumni', icon: Users },
-        { id: 'bankSoal', label: 'Bank Soal', icon: ClipboardList },
-        { id: 'absensi', label: 'Absensi Santri', icon: CalendarCheck },
-        { id: 'absensiGuru', label: 'Absensi Guru', icon: UserCheck, inDev: true },
-        { id: 'waliPortal', label: 'Hasil Belajar (Wali)', icon: GraduationCap, inDev: true },
-        { id: 'santri', label: 'Database Santri', icon: Database },
-        { id: 'penggajian', label: 'Penggajian Pengajar', icon: Wallet, payrollOnly: true },
-        { id: 'staf', label: 'Akses Staf', icon: Shield, adminOnly: true },
-      ];
+        { id: 'waliPortal', label: 'Portal Wali', icon: GraduationCap, inDev: true },
+      ],
+    },
+    // Strict RBAC: Kepegawaian group ONLY renders when user can access /pengajar & /penggajianPengajar
+    ...(canAccessPayroll
+      ? [
+          {
+            id: 'kepegawaian',
+            title: 'Kepegawaian',
+            items: [
+              { id: 'penggajian' as ActiveModule, label: 'Penggajian Pengajar', icon: Wallet },
+              { id: 'absensiGuru' as ActiveModule, label: 'Absensi Guru', icon: UserCheck, inDev: true },
+            ],
+          },
+        ]
+      : []),
+  ];
 
-  const visibleNavItems = navItems.filter(
-    (item) =>
-      (!item.adminOnly || isAdmin) &&
-      (!item.payrollOnly || canAccessPayroll) &&
-      (!item.waliOnly || userKelasWali.length > 0 || isAdmin)
+  const allVisibleNavItems = navGroups.flatMap((g) => g.items);
+  const activeNavTitle =
+    activeModule === 'staf'
+      ? 'Akses Staf & Pengaturan'
+      : allVisibleNavItems.find((item) => item.id === activeModule)?.label ||
+        MODULE_TITLES[activeModule];
+  const resolvedLogoSrc = resolveLogoUrl(identitas) || DEFAULT_FAVICON_URL;
+  const roleLabel = isSuperAdmin
+    ? 'Developer'
+    : staffDoc?.role === 'muassis'
+      ? 'Muassis / Kyai'
+      : staffDoc?.role === 'admin'
+        ? 'Staff TU & Admin'
+        : staffDoc?.role === 'bendahara'
+          ? 'Bendahara'
+          : getJenjangLabel(userJenjangAkses);
+
+  const renderSidebarNav = (onSelect?: () => void) => (
+    <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto">
+      {navGroups.map((group) => (
+        <div key={group.id} className="space-y-1">
+          <p className="px-3 text-[11px] font-medium text-slate-400">
+            {group.title}
+          </p>
+          {group.items.map((item) => {
+            const Icon = item.icon;
+            const active = activeModule === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveModule(item.id);
+                  onSelect?.();
+                }}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-sm rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                  active
+                    ? 'bg-teal-50 text-teal-800 font-semibold'
+                    : 'text-slate-600 font-normal hover:text-slate-900 hover:bg-slate-50'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${
+                      active ? 'text-teal-700' : 'text-slate-400'
+                    }`}
+                  />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.inDev && (
+                  <span className="text-[10px] font-medium text-slate-400 shrink-0">
+                    Pratinjau
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      ))}
+    </nav>
   );
 
-  const activeNavTitle =
-    visibleNavItems.find((item) => item.id === activeModule)?.label ||
-    MODULE_TITLES[activeModule];
-  const resolvedLogoSrc = resolveLogoUrl(identitas) || DEFAULT_FAVICON_URL;
+  const renderSidebarFooter = (onSelect?: () => void) => (
+    <div className="p-3.5 border-t border-slate-200 space-y-2.5">
+      {isAdmin && (
+        <button
+          type="button"
+          onClick={() => {
+            setActiveModule('staf');
+            onSelect?.();
+          }}
+          className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
+            activeModule === 'staf'
+              ? 'bg-teal-50 text-teal-800'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+          }`}
+        >
+          <Shield className={`w-3.5 h-3.5 shrink-0 ${activeModule === 'staf' ? 'text-teal-700' : 'text-slate-400'}`} />
+          <span className="truncate">Akses Staf &amp; Pengaturan</span>
+        </button>
+      )}
+      <div className="px-1 text-xs space-y-0.5">
+        <p className="font-medium text-slate-900 truncate">
+          {staffDoc?.displayName || (isSuperAdmin ? 'Developer Sistem' : user.displayName || 'Staf Pondok')}
+        </p>
+        <p className="text-slate-500 truncate">{roleLabel}</p>
+        {isAsatidz && userDirosahAkses.length > 0 && (
+          <p className="text-[11px] text-teal-700 truncate">
+            {userDirosahAkses.join(', ')}
+          </p>
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={handleSignOut}
+        className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+      >
+        <LogOut className="w-3.5 h-3.5" />
+        Keluar
+      </button>
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-slate-50 flex">
@@ -1022,131 +1140,33 @@ function MainWorkspace() {
             alt={identitas.namaPondok}
             className="w-7 h-7 rounded-md object-contain shrink-0"
           />
-          <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap truncate">
+          <span className="text-base font-semibold tracking-tight text-slate-900 whitespace-nowrap truncate">
             {identitas.namaPondok}
           </span>
         </div>
 
-        <div className="px-3 pt-3 pb-1 border-b border-slate-100">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-1 mb-1.5">
-            Lingkup Pendidikan
-          </p>
-          <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
-            {(['Madin', 'TPQ', 'Sekolah'] as JenjangPendidikan[])
-              .filter((s) => allowedScopes.includes(s))
-              .map((scope) => {
-                const isSelected = activeScope === scope;
-                return (
-                  <button
-                    key={scope}
-                    type="button"
-                    onClick={() => setActiveScope(scope)}
-                    title={
-                      scope === 'TPQ'
-                        ? "TPQ & Qur'an"
-                        : scope === 'Madin'
-                          ? 'Madrasah Diniyah (Default)'
-                          : 'Sekolah Formal'
-                    }
-                    className={`py-1.5 text-[11px] font-semibold rounded-md transition-colors truncate ${
-                      isSelected
-                        ? 'bg-white text-teal-800 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {scope}
-                  </button>
-                );
-              })}
-          </div>
-        </div>
-
-        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {visibleNavItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeModule === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveModule(item.id)}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-teal-50 text-teal-800'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70'
-                }`}
-              >
-                <span className="flex items-center gap-3 min-w-0">
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${
-                      active ? 'text-teal-700' : 'text-slate-400'
-                    }`}
-                  />
-                  <span className="truncate">{item.label}</span>
-                </span>
-                {item.inDev && (
-                  <span className="text-[10px] font-medium text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded shrink-0">
-                    Dev
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="p-4 border-t border-slate-200 space-y-3">
-          <div className="text-xs space-y-0.5">
-            <p className="font-semibold text-slate-900 truncate">
-              {staffDoc?.displayName || (isSuperAdmin ? 'Developer Sistem' : user.displayName || 'Staf Pondok')}
-            </p>
-            <p className="text-slate-500 truncate">
-              {isSuperAdmin
-                ? 'Setup & Teknis'
-                : `${staffDoc?.username ? `@${staffDoc.username}` : user.email} · ${
-                    staffDoc?.role === 'muassis'
-                      ? 'Muassis / Kyai'
-                      : staffDoc?.role === 'admin'
-                        ? 'Staff TU & Admin'
-                        : staffDoc?.role === 'bendahara'
-                          ? 'Bendahara'
-                          : getJenjangLabel(userJenjangAkses)
-                  }`}
-            </p>
-            {isAsatidz && userDirosahAkses.length > 0 && (
-              <p className="text-[11px] text-teal-700 truncate">
-                Dirosah: {userDirosahAkses.join(', ')}
-              </p>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Keluar
-          </button>
-        </div>
+        {renderSidebarNav()}
+        {renderSidebarFooter()}
       </aside>
 
       {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 z-50 lg:hidden bg-slate-950/40 flex"
+          className="fixed inset-0 z-50 lg:hidden bg-slate-950/30 flex"
           onClick={() => setMobileMenuOpen(false)}
         >
           <div
             className="w-72 max-w-[85vw] bg-white h-full border-r border-slate-200 flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="h-14 sm:h-16 px-4 sm:px-5 flex items-center justify-between border-b border-slate-200">
+            <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200">
               <div className="flex items-center gap-2.5 min-w-0">
                 <img
                   src={resolvedLogoSrc}
                   alt={identitas.namaPondok}
                   className="w-6 h-6 rounded-md object-contain shrink-0"
                 />
-                <span className="text-base font-bold text-slate-900 truncate">
+                <span className="text-base font-semibold text-slate-900 truncate">
                   {identitas.namaPondok}
                 </span>
               </div>
@@ -1159,178 +1179,118 @@ function MainWorkspace() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="px-3 pt-3 pb-2 border-b border-slate-100">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-1 mb-1.5">
-                Lingkup Pendidikan
-              </p>
-              <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
-                {(['Madin', 'TPQ', 'Sekolah'] as JenjangPendidikan[])
-                  .filter((s) => allowedScopes.includes(s))
-                  .map((scope) => {
-                    const isSelected = activeScope === scope;
-                    return (
-                      <button
-                        key={scope}
-                        type="button"
-                        onClick={() => setActiveScope(scope)}
-                        className={`py-1.5 text-[11px] font-semibold rounded-md transition-colors truncate ${
-                          isSelected
-                            ? 'bg-white text-teal-800 shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {scope}
-                      </button>
-                    );
-                  })}
-              </div>
-            </div>
-            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-              {visibleNavItems.map((item) => {
-                const Icon = item.icon;
-                const active = activeModule === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveModule(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-3 text-sm font-medium rounded-lg ${
-                      active
-                        ? 'bg-teal-50 text-teal-800'
-                        : 'text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    <span className="flex items-center gap-3 min-w-0">
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    {item.inDev && (
-                      <span className="text-[10px] font-medium text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded shrink-0">
-                        Dev
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-            <div className="p-4 border-t border-slate-200 space-y-3">
-              <div className="text-xs space-y-0.5">
-                <p className="font-semibold text-slate-900 truncate">
-                  {staffDoc?.displayName || (isSuperAdmin ? 'Developer Sistem' : user.displayName || 'Staf Pondok')}
-                </p>
-                <p className="text-slate-500 truncate">
-                  {isSuperAdmin
-                    ? 'Setup & Teknis'
-                    : `${staffDoc?.username ? `@${staffDoc.username}` : user.email} · ${
-                        staffDoc?.role === 'muassis'
-                          ? 'Muassis / Kyai'
-                          : staffDoc?.role === 'admin'
-                            ? 'Staff TU & Admin'
-                            : staffDoc?.role === 'bendahara'
-                              ? 'Bendahara'
-                              : getJenjangLabel(userJenjangAkses)
-                      }`}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Keluar
-              </button>
-            </div>
+            {renderSidebarNav(() => setMobileMenuOpen(false))}
+            {renderSidebarFooter(() => setMobileMenuOpen(false))}
           </div>
         </div>
       )}
 
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 print:pl-0 flex flex-col min-w-0">
-        <header className="h-14 sm:h-16 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sm:gap-8 sticky top-0 z-30 print:hidden">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Buka menu navigasi"
-              className="lg:hidden p-2 -ml-1.5 text-slate-600 hover:text-slate-900 rounded-lg"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            <div className="text-xs sm:text-sm text-slate-500 truncate flex items-center gap-2 min-w-0">
-              <img
-                src={resolvedLogoSrc}
-                alt={identitas.namaPondok}
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  if (!e.currentTarget.src.endsWith(DEFAULT_FAVICON_URL)) {
-                    e.currentTarget.src = DEFAULT_FAVICON_URL;
-                  }
-                }}
-                className="w-6 h-6 sm:w-7 sm:h-7 rounded-md object-contain shrink-0"
-              />
-              <span className="font-semibold sm:font-medium text-slate-900 sm:text-slate-600 truncate max-w-[140px] sm:max-w-[220px]">
-                {identitas.namaPondok}
-              </span>
-              <span className="hidden sm:inline text-slate-300 shrink-0">/</span>
-              <span className="hidden sm:inline font-semibold text-slate-900 truncate">
-                {activeNavTitle}
-              </span>
+        <header className="bg-white border-b border-slate-200 sticky top-0 z-30 print:hidden">
+          <div className="h-14 sm:h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sm:gap-6">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                aria-label="Buka menu navigasi"
+                className="lg:hidden p-2 -ml-1.5 text-slate-600 hover:text-slate-900 rounded-lg"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+              <div className="text-sm text-slate-500 truncate flex items-center gap-2 min-w-0">
+                <span className="lg:hidden font-semibold text-slate-900 truncate max-w-[140px]">
+                  {identitas.namaPondok}
+                </span>
+                <span className="lg:hidden text-slate-300">/</span>
+                <span className="font-semibold text-slate-900 truncate">
+                  {activeNavTitle}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <a
+                href={buildWaDevHref({
+                  pondok: identitas.namaPondok,
+                  role: isSuperAdmin
+                    ? 'Developer'
+                    : staffDoc?.role === 'muassis'
+                      ? 'Muassis'
+                      : staffDoc?.role === 'admin'
+                        ? 'Staff TU & Admin'
+                        : staffDoc?.role === 'bendahara'
+                          ? 'Bendahara'
+                          : 'Asatidz',
+                  modul: activeNavTitle,
+                })}
+                aria-label="Hubungi bantuan developer"
+                title="Bantuan Developer"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[36px] text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <MessageCircle className="w-3.5 h-3.5 shrink-0 text-slate-500" />
+                <span>WA Dev</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => handleQuickAddLaporan()}
+                className="px-3.5 py-1.5 min-h-[36px] text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {isAsatidz ? 'Input Nilai' : 'Catat Laporan'}
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-            <a
-              href={buildWaDevHref({
-                pondok: identitas.namaPondok,
-                role: isSuperAdmin
-                  ? 'Developer'
-                  : staffDoc?.role === 'muassis'
-                    ? 'Muassis'
-                    : staffDoc?.role === 'admin'
-                      ? 'Staff TU & Admin'
-                      : staffDoc?.role === 'bendahara'
-                        ? 'Bendahara'
-                        : 'Asatidz',
-                modul: activeNavTitle,
-              })}
-              aria-label="Hubungi bantuan developer"
-              title="Bantuan Developer"
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 min-h-[36px] text-xs font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100/80 rounded-lg transition-colors whitespace-nowrap shrink-0"
-            >
-              <MessageCircle className="w-3.5 h-3.5 shrink-0 text-emerald-800" />
-              <span>WA Dev</span>
-            </a>
-            <button
-              type="button"
-              onClick={() => handleQuickAddLaporan()}
-              className="px-3 sm:px-4 py-2 min-h-[36px] text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-            >
-              {isAsatidz ? 'Input Nilai' : 'Catat Laporan'}
-            </button>
-          </div>
+          {/* Single consistent scope switcher sub-header (no duplication in sidebar) */}
+          {allowedScopes.length > 1 && (
+            <div className="px-4 sm:px-6 lg:px-8 py-2 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between gap-4 overflow-x-auto">
+              <div
+                role="tablist"
+                aria-label="Pemilih jenjang pendidikan"
+                className="inline-flex items-center gap-1 p-0.5 bg-white border border-slate-200 rounded-lg shrink-0"
+              >
+                {(['Madin', 'TPQ', 'Sekolah'] as JenjangPendidikan[])
+                  .filter((s) => allowedScopes.includes(s))
+                  .map((scope) => {
+                    const isSelected = activeScope === scope;
+                    const label =
+                      scope === 'TPQ'
+                        ? "TPQ & Qur'an"
+                        : scope === 'Madin'
+                          ? 'Madin'
+                          : 'Sekolah';
+                    return (
+                      <button
+                        key={scope}
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        onClick={() => setActiveScope(scope)}
+                        className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                          isSelected
+                            ? 'bg-teal-700 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+              </div>
+              <span className="hidden sm:inline text-xs text-slate-500 whitespace-nowrap shrink-0">
+                Tenant: <span className="font-mono text-slate-700">{activePondokId}</span>
+              </span>
+            </div>
+          )}
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
           {dataLoading ? (
-            <div className="space-y-6">
-              <div className="h-8 w-64 bg-slate-200/70 rounded-lg animate-pulse" />
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {[1, 2, 3, 4].map((i) => (
-                  <div
-                    key={i}
-                    className="h-28 bg-white border border-slate-200 rounded-xl p-5"
-                  >
-                    <div className="h-3 w-24 bg-slate-200/70 rounded" />
-                    <div className="h-7 w-16 bg-slate-200/70 rounded mt-4" />
-                  </div>
-                ))}
-              </div>
-              <div className="h-64 bg-white border border-slate-200 rounded-xl" />
-            </div>
+            <IslamicLoadingState
+              variant="section"
+              label="Memuat data pondok..."
+              onRetry={() => window.location.reload()}
+            />
           ) : (
             <>
               {(activeModule === 'dashboard' ||

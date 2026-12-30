@@ -319,23 +319,25 @@ export const SyahadahView: React.FC<SyahadahViewProps> = ({
 
     return (
       <div className="space-y-4">
-        <div className="print:hidden flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3.5">
+        <div className="print:hidden flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3">
           <button
             type="button"
             onClick={() => setPreviewDoc(null)}
-            className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+            className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
           >
             ← Kembali ke Daftar
           </button>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex bg-slate-100 p-1 rounded-lg">
+            <div className="inline-flex bg-slate-100 p-1 rounded-lg border border-slate-200/70 gap-0.5">
               {(['latin', 'arab', 'dwibahasa'] as BahasaDokumen[]).map((b) => (
                 <button
                   key={b}
                   type="button"
                   onClick={() => setBahasa(b)}
-                  className={`px-2.5 py-1 text-[11px] font-semibold rounded-md cursor-pointer ${
-                    bahasa === b ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-600'
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer transition-colors ${
+                    bahasa === b
+                      ? 'bg-white text-slate-900 border border-slate-200'
+                      : 'text-slate-600 hover:text-slate-900 border border-transparent'
                   }`}
                 >
                   {b === 'latin' ? 'Latin' : b === 'arab' ? 'العربية' : 'Dwibahasa'}
@@ -345,7 +347,7 @@ export const SyahadahView: React.FC<SyahadahViewProps> = ({
             <select
               value={paperSize}
               onChange={(e) => setPaperSize(e.target.value as 'A4' | 'F4')}
-              className="px-2.5 py-1.5 text-xs font-semibold border border-slate-200 rounded-lg bg-white"
+              className="px-2.5 py-1.5 text-xs font-medium border border-slate-200 rounded-lg bg-white"
             >
               <option value="A4">A4</option>
               <option value="F4">F4</option>
@@ -353,7 +355,7 @@ export const SyahadahView: React.FC<SyahadahViewProps> = ({
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
               Cetak / PDF

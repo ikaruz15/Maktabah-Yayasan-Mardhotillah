@@ -8,6 +8,7 @@ import {
 } from 'firebase/firestore';
 import {
   AlertTriangle,
+  ArrowRight,
   Download,
   Edit3,
   FileSpreadsheet,
@@ -20,6 +21,9 @@ import {
   X,
 } from 'lucide-react';
 import { BatchUploadModal } from './BatchUploadModal';
+import { IslamicLoadingState } from './IslamicLoadingState';
+import { SearchableSelect } from './SearchableSelect';
+import { StatusToast } from './StatusToast';
 import { SANTRI_TEMPLATE_SPEC, validateSantriBatch } from '../lib/batchImport';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
@@ -36,6 +40,18 @@ import {
   JENJANG_LIST,
   JENJANG_RUBRICS,
 } from '../lib/jenjangConfig';
+import {
+  formatMutationNote,
+  getSantriCategory,
+  getSantriSubLabel,
+  isSentinelKontak,
+  isSentinelWali,
+  parseMutationNote,
+  SANTRI_CATEGORY_META,
+  SantriStatusCategory,
+  SENTINEL_EMPTY_KONTAK,
+  SENTINEL_EMPTY_WALI,
+} from '../lib/santriStatus';
 import {
   AbsensiSantri,
   DEFAULT_KKM,
@@ -78,11 +94,13 @@ interface SantriFormState {
   namaWaliArab: string;
   kontakWali: string;
   status: StatusSantri;
-  alasanDikeluarkan: string;
-  tanggalDikeluarkan: string;
   targetHafalanJuz: number;
   capaianHafalanJuz: number;
 }
+
+type StatusTabFilter = 'semua' | SantriStatusCategory;
+type DrawerTab = 'profil' | 'mutasi' | 'riwayat';
+type FormStage = 1 | 2;
 
 export const SantriView: React.FC<SantriViewProps> = ({
   santriList,
@@ -112,13 +130,11 @@ export const SantriView: React.FC<SantriViewProps> = ({
       jenisKelamin: 'Putra',
       jenjang: defaultJenjang,
       kelasMarhalah: firstKelas,
-      asrama: JENJANG_RUBRICS[defaultJenjang].defaultAsrama,
+      asrama: '',
       namaWali: '',
       namaWaliArab: '',
       kontakWali: '',
       status: 'Menetap',
-      alasanDikeluarkan: '',
-      tanggalDikeluarkan: getTodayISO(),
       targetHafalanJuz: defaultJenjang === 'TPQ' ? 2 : 5,
       capaianHafalanJuz: 0,
     };
@@ -129,38 +145,64 @@ export const SantriView: React.FC<SantriViewProps> = ({
     userJenjangAkses === 'Semua' ? 'Semua' : userJenjangAkses
   );
   const [kelasFilter, setKelasFilter] = useState('Semua');
-  const [statusFilter, setStatusFilter] = useState<string>('Semua');
+  const [statusTab, setStatusTab] = useState<StatusTabFilter>('aktif');
 
+  // 2-stage Create/Edit modal
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [formStage, setFormStage] = useState<FormStage>(1);
   const [editingSantri, setEditingSantri] = useState<Santri | null>(null);
   const [form, setForm] = useState<SantriFormState>(buildDefaultForm);
   const [nisnDate, setNisnDate] = useState<string>(getTodayISO());
   const [manualNisnMode, setManualNisnMode] = useState(false);
-  const [manualKelasMode, setManualKelasMode] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // Class catalog management modal per jenjang (Admin)
+  // Class catalog management modal
   const [isKelasModalOpen, setIsKelasModalOpen] = useState(false);
   const [kelasModalJenjang, setKelasModalJenjang] = useState<JenjangPendidikan>(defaultJenjang);
   const [newKelasNama, setNewKelasNama] = useState('');
   const [savingKelas, setSavingKelas] = useState(false);
 
-  const [selectedSantri, setSelectedSantri] = useState<Santri | null>(null);
+  // Detail & Mutation drawer
+  const [selectedSantriId, setSelectedSantriId] = useState<string | null>(null);
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>('profil');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Mutation form state
+  const [mutasiTarget, setMutasiTarget] = useState<SantriStatusCategory>('alumni');
+  const [mutasiAktifMode, setMutasiAktifMode] = useState<'Menetap' | 'Kalong'>('Menetap');
+  const [mutasiTanggal, setMutasiTanggal] = useState<string>(getTodayISO());
+  const [mutasiCatatan, setMutasiCatatan] = useState<string>('');
+  const [mutasiConfirmStep, setMutasiConfirmStep] = useState(false);
+  const [mutasiError, setMutasiError] = useState<string | null>(null);
+  const [mutasiSaving, setMutasiSaving] = useState(false);
+
   const [batchUploadOpen, setBatchUploadOpen] = useState(false);
+  const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
+
+  const selectedSantri = useMemo(
+    () => (selectedSantriId ? santriList.find((s) => s.id === selectedSantriId) || null : null),
+    [selectedSantriId, santriList]
+  );
 
   const scopedSantri = useMemo(() => {
     if (userJenjangAkses === 'Semua') return santriList;
     return santriList.filter((s) => (s.jenjang || 'Madin') === userJenjangAkses);
   }, [santriList, userJenjangAkses]);
 
-  const daftarMerahCount = useMemo(
-    () =>
-      scopedSantri.filter(
-        (s) => s.status === 'Dikeluarkan' || Boolean(s.daftarMerah)
-      ).length,
-    [scopedSantri]
-  );
+  const statusCounts = useMemo(() => {
+    const counts: Record<StatusTabFilter, number> = {
+      semua: scopedSantri.length,
+      aktif: 0,
+      alumni: 0,
+      boyong: 0,
+      dikeluarkan: 0,
+    };
+    scopedSantri.forEach((s) => {
+      counts[getSantriCategory(s)] += 1;
+    });
+    return counts;
+  }, [scopedSantri]);
 
   const kelasOptions = useMemo(() => {
     const fromSantri = scopedSantri.map((s) => s.kelasMarhalah);
@@ -177,29 +219,22 @@ export const SantriView: React.FC<SantriViewProps> = ({
     const q = searchQuery.trim().toLowerCase();
     return scopedSantri.filter((s) => {
       const sJenjang = s.jenjang || 'Madin';
-      const isBlacklisted = s.status === 'Dikeluarkan' || Boolean(s.daftarMerah);
+      const category = getSantriCategory(s);
       const matchQuery =
         !q ||
         s.namaLengkap.toLowerCase().includes(q) ||
+        (s.namaArab && s.namaArab.toLowerCase().includes(q)) ||
         s.nis.toLowerCase().includes(q) ||
-        s.namaWali.toLowerCase().includes(q) ||
-        s.asrama.toLowerCase().includes(q);
+        s.kelasMarhalah.toLowerCase().includes(q) ||
+        s.namaWali.toLowerCase().includes(q);
       const matchJenjang = jenjangFilter === 'Semua' || sJenjang === jenjangFilter;
       const matchKelas = kelasFilter === 'Semua' || s.kelasMarhalah === kelasFilter;
-      const matchStatus =
-        statusFilter === 'Semua' ||
-        (statusFilter === 'Dikeluarkan'
-          ? isBlacklisted
-          : statusFilter === 'Menetap'
-            ? s.status === 'Menetap' || s.status === 'Aktif'
-            : statusFilter === 'Kalong'
-              ? s.status === 'Kalong' || s.status === 'Izin Pulang'
-              : s.status === statusFilter);
+      const matchStatus = statusTab === 'semua' || category === statusTab;
       return matchQuery && matchJenjang && matchKelas && matchStatus;
     });
-  }, [scopedSantri, searchQuery, jenjangFilter, kelasFilter, statusFilter]);
+  }, [scopedSantri, searchQuery, jenjangFilter, kelasFilter, statusTab]);
 
-  // Detect potential re-admission of blacklisted (Daftar Merah) santri when adding new record
+  // Detect potential re-admission of Daftar Merah santri
   const daftarMerahMatch = useMemo(() => {
     if (editingSantri) return null;
     const cleanName = form.namaLengkap.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -243,7 +278,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
     setEditingSantri(null);
     setNisnDate(todayIso);
     setManualNisnMode(false);
-    setManualKelasMode(false);
+    setFormStage(1);
     setForm({
       ...buildDefaultForm(),
       nis: autoNisn,
@@ -255,7 +290,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
   const openEditModal = (santri: Santri) => {
     setEditingSantri(santri);
     setManualNisnMode(false);
-    setManualKelasMode(false);
+    setFormStage(1);
     setForm({
       nis: santri.nis,
       namaLengkap: santri.namaLengkap,
@@ -263,18 +298,29 @@ export const SantriView: React.FC<SantriViewProps> = ({
       jenisKelamin: santri.jenisKelamin,
       jenjang: santri.jenjang || 'Madin',
       kelasMarhalah: santri.kelasMarhalah,
-      asrama: santri.asrama,
-      namaWali: santri.namaWali,
+      asrama: santri.asrama || '',
+      namaWali: isSentinelWali(santri.namaWali) ? '' : santri.namaWali,
       namaWaliArab: santri.namaWaliArab || '',
-      kontakWali: santri.kontakWali,
+      kontakWali: isSentinelKontak(santri.kontakWali) ? '' : santri.kontakWali,
       status: santri.status,
-      alasanDikeluarkan: santri.alasanDikeluarkan || '',
-      tanggalDikeluarkan: santri.tanggalDikeluarkan || getTodayISO(),
       targetHafalanJuz: santri.targetHafalanJuz,
       capaianHafalanJuz: santri.capaianHafalanJuz,
     });
     setFormError(null);
     setIsModalOpen(true);
+  };
+
+  const openDetailDrawer = (santri: Santri, tab: DrawerTab = 'profil') => {
+    setSelectedSantriId(santri.id);
+    setDrawerTab(tab);
+    setConfirmDeleteId(null);
+    const cat = getSantriCategory(santri);
+    setMutasiTarget(cat === 'aktif' ? 'alumni' : cat);
+    setMutasiAktifMode(santri.status === 'Kalong' ? 'Kalong' : 'Menetap');
+    setMutasiTanggal(santri.tanggalDikeluarkan || getTodayISO());
+    setMutasiCatatan(parseMutationNote(santri.alasanDikeluarkan));
+    setMutasiConfirmStep(false);
+    setMutasiError(null);
   };
 
   const persistKelasPerJenjang = async (nextMap: KelasPerJenjangMap) => {
@@ -299,7 +345,10 @@ export const SantriView: React.FC<SantriViewProps> = ({
     const clean = newKelasNama.trim().slice(0, FIELD_LIMITS.KELAS_MAX);
     if (!clean) return;
     const currentList = getKelasOptionsForJenjang(kelasModalJenjang, kelasPerJenjang);
-    if (currentList.some((k) => k.toLowerCase() === clean.toLowerCase()) || currentList.length >= 30) {
+    if (
+      currentList.some((k) => k.toLowerCase() === clean.toLowerCase()) ||
+      currentList.length >= 30
+    ) {
       setNewKelasNama('');
       return;
     }
@@ -336,7 +385,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
 
     if (!editingSantri && daftarMerahMatch) {
       setFormError(
-        `Santri "${daftarMerahMatch.namaLengkap}" (${daftarMerahMatch.nis}) tercatat di Daftar Merah (Dikeluarkan) dan tidak dapat diterima kembali masuk pondok.`
+        `Santri "${daftarMerahMatch.namaLengkap}" (${daftarMerahMatch.nis}) tercatat di Daftar Merah (Dikeluarkan) dan tidak dapat diterima kembali.`
       );
       return;
     }
@@ -344,25 +393,47 @@ export const SantriView: React.FC<SantriViewProps> = ({
     const nis = form.nis.trim();
     const namaLengkap = form.namaLengkap.trim();
     const kelasMarhalah = form.kelasMarhalah.trim();
-    const asrama = form.asrama.trim();
-    const namaWali = form.namaWali.trim();
-    const kontakWali = form.kontakWali.trim();
 
     if (!nis || !FIELD_LIMITS.ID_PATTERN.test(nis) || nis.length < 2) {
-      setFormError('NISN wajib diisi (minimal 2 karakter, hanya huruf, angka, - atau _).');
+      setFormStage(1);
+      setFormError('NIS/ID wajib diisi (minimal 2 karakter, huruf/angka/-/_).');
       return;
     }
-    if (namaLengkap.length < 2 || namaWali.length < 2 || kontakWali.length < 6) {
-      setFormError('Lengkapi nama santri, nama wali, dan kontak wali (minimal 6 digit).');
+    if (namaLengkap.length < 2) {
+      setFormStage(1);
+      setFormError('Nama lengkap santri wajib diisi (minimal 2 karakter).');
       return;
     }
     if (!kelasMarhalah) {
-      setFormError('Pilih atau tulis nama kelas / marhalah.');
+      setFormStage(1);
+      setFormError('Pilih atau tulis kelas / marhalah.');
+      return;
+    }
+
+    const rawWali = form.namaWali.trim();
+    const rawKontak = form.kontakWali.trim();
+    const rawAsrama = form.asrama.trim();
+
+    if (rawWali && rawWali.length < 2) {
+      setFormStage(2);
+      setFormError('Nama wali minimal 2 karakter atau kosongkan dulu.');
+      return;
+    }
+    if (rawKontak && rawKontak.length < 6) {
+      setFormStage(2);
+      setFormError('No. WA wali minimal 6 digit atau kosongkan dulu.');
       return;
     }
 
     const effectiveJenjang: JenjangPendidikan =
       userJenjangAkses === 'Semua' ? form.jenjang : userJenjangAkses;
+    const asramaFinal = (rawAsrama || JENJANG_RUBRICS[effectiveJenjang].defaultAsrama).slice(
+      0,
+      FIELD_LIMITS.ASRAMA_MAX
+    );
+    const waliFinal = (rawWali || SENTINEL_EMPTY_WALI).slice(0, FIELD_LIMITS.NAMA_MAX);
+    const kontakFinal = (rawKontak || SENTINEL_EMPTY_KONTAK).slice(0, FIELD_LIMITS.KONTAK_MAX);
+
     const targetEmails = computeSharedEmailsForJenjang(
       effectiveJenjang,
       staffList,
@@ -371,76 +442,120 @@ export const SantriView: React.FC<SantriViewProps> = ({
 
     const targetJuz = Math.min(30, Math.max(0, Number(form.targetHafalanJuz) || 0));
     const capaianJuz = Math.min(30, Math.max(0, Number(form.capaianHafalanJuz) || 0));
-    const isDikeluarkan = form.status === 'Dikeluarkan';
-    const alasanDikeluarkan = isDikeluarkan
-      ? form.alasanDikeluarkan.trim().slice(0, FIELD_LIMITS.ALASAN_KELUAR_MAX)
-      : '';
-    const tanggalDikeluarkan = isDikeluarkan
-      ? form.tanggalDikeluarkan || getTodayISO()
-      : '';
 
     setSaving(true);
     try {
       if (editingSantri) {
         const path = `santri/${editingSantri.id}`;
-        try {
-          await updateDoc(doc(db, 'santri', editingSantri.id), {
-            namaLengkap: namaLengkap.slice(0, FIELD_LIMITS.NAMA_MAX),
-            namaArab: form.namaArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
-            jenisKelamin: form.jenisKelamin,
-            jenjang: effectiveJenjang,
-            kelasMarhalah: kelasMarhalah.slice(0, FIELD_LIMITS.KELAS_MAX),
-            asrama: asrama.slice(0, FIELD_LIMITS.ASRAMA_MAX),
-            namaWali: namaWali.slice(0, FIELD_LIMITS.NAMA_MAX),
-            namaWaliArab: form.namaWaliArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
-            kontakWali: kontakWali.slice(0, FIELD_LIMITS.KONTAK_MAX),
-            status: form.status,
-            daftarMerah: isDikeluarkan,
-            alasanDikeluarkan,
-            tanggalDikeluarkan,
-            targetHafalanJuz: targetJuz,
-            capaianHafalanJuz: capaianJuz,
-            sharedWithEmails: targetEmails,
-            updatedAt: serverTimestamp(),
-          });
-        } catch (error) {
-          handleFirestoreError(error, OperationType.UPDATE, path);
-        }
+        await updateDoc(doc(db, 'santri', editingSantri.id), {
+          namaLengkap: namaLengkap.slice(0, FIELD_LIMITS.NAMA_MAX),
+          namaArab: form.namaArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
+          jenisKelamin: form.jenisKelamin,
+          jenjang: effectiveJenjang,
+          kelasMarhalah: kelasMarhalah.slice(0, FIELD_LIMITS.KELAS_MAX),
+          asrama: asramaFinal,
+          namaWali: waliFinal,
+          namaWaliArab: form.namaWaliArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
+          kontakWali: kontakFinal,
+          targetHafalanJuz: targetJuz,
+          capaianHafalanJuz: capaianJuz,
+          sharedWithEmails: targetEmails,
+          updatedAt: serverTimestamp(),
+        });
+        setToast({ message: `Data ${namaLengkap} diperbarui.`, tone: 'success' });
       } else {
         const docId = `santri-${sanitizeIdSegment(nis)}-${Date.now().toString().slice(-4)}`;
-        const path = `santri/${docId}`;
-        try {
-          await setDoc(doc(db, 'santri', docId), {
-            nis: nis.slice(0, FIELD_LIMITS.NIS_MAX),
-            namaLengkap: namaLengkap.slice(0, FIELD_LIMITS.NAMA_MAX),
-            namaArab: form.namaArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
-            jenisKelamin: form.jenisKelamin,
-            jenjang: effectiveJenjang,
-            kelasMarhalah: kelasMarhalah.slice(0, FIELD_LIMITS.KELAS_MAX),
-            asrama: asrama.slice(0, FIELD_LIMITS.ASRAMA_MAX),
-            namaWali: namaWali.slice(0, FIELD_LIMITS.NAMA_MAX),
-            namaWaliArab: form.namaWaliArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
-            kontakWali: kontakWali.slice(0, FIELD_LIMITS.KONTAK_MAX),
-            status: form.status,
-            daftarMerah: isDikeluarkan,
-            alasanDikeluarkan,
-            tanggalDikeluarkan,
-            targetHafalanJuz: targetJuz,
-            capaianHafalanJuz: capaianJuz,
-            sharedWithEmails: targetEmails,
-            createdBy: currentUserUid,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } catch (error) {
-          handleFirestoreError(error, OperationType.CREATE, path);
-        }
+        const isDikeluarkan = form.status === 'Dikeluarkan';
+        await setDoc(doc(db, 'santri', docId), {
+          nis: nis.slice(0, FIELD_LIMITS.NIS_MAX),
+          namaLengkap: namaLengkap.slice(0, FIELD_LIMITS.NAMA_MAX),
+          namaArab: form.namaArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
+          jenisKelamin: form.jenisKelamin,
+          jenjang: effectiveJenjang,
+          kelasMarhalah: kelasMarhalah.slice(0, FIELD_LIMITS.KELAS_MAX),
+          asrama: asramaFinal,
+          namaWali: waliFinal,
+          namaWaliArab: form.namaWaliArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
+          kontakWali: kontakFinal,
+          status: form.status,
+          daftarMerah: isDikeluarkan,
+          alasanDikeluarkan: '',
+          tanggalDikeluarkan: '',
+          targetHafalanJuz: targetJuz,
+          capaianHafalanJuz: capaianJuz,
+          pondokId: activePondokId || 'default',
+          sharedWithEmails: targetEmails,
+          createdBy: currentUserUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        setToast({ message: `Santri ${namaLengkap} berhasil ditambahkan.`, tone: 'success' });
       }
       setIsModalOpen(false);
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Gagal menyimpan data santri.');
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        editingSantri ? OperationType.UPDATE : OperationType.CREATE,
+        editingSantri ? `santri/${editingSantri.id}` : 'santri'
+      );
+      setFormError('Gagal menyimpan data santri. Periksa kembali isian atau koneksi.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSaveMutation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedSantri || !isAdmin) return;
+    setMutasiError(null);
+
+    if (mutasiTarget !== 'aktif' && !mutasiTanggal) {
+      setMutasiError('Tanggal mutasi wajib diisi.');
+      return;
+    }
+    if (mutasiTarget === 'boyong' && mutasiCatatan.trim().length < 3) {
+      setMutasiError('Tuliskan alasan atau keterangan pindah boyong.');
+      return;
+    }
+    if (mutasiTarget === 'dikeluarkan' && !mutasiConfirmStep) {
+      setMutasiConfirmStep(true);
+      return;
+    }
+
+    const nextStatus: StatusSantri =
+      mutasiTarget === 'aktif'
+        ? mutasiAktifMode
+        : mutasiTarget === 'alumni'
+          ? 'Alumni'
+          : mutasiTarget === 'boyong'
+            ? 'Izin Pulang'
+            : 'Dikeluarkan';
+
+    const nextDaftarMerah = mutasiTarget === 'dikeluarkan';
+    const nextTanggal = mutasiTarget === 'aktif' ? '' : mutasiTanggal;
+    const nextAlasan =
+      mutasiTarget === 'aktif' ? '' : formatMutationNote(mutasiTarget, mutasiCatatan);
+
+    setMutasiSaving(true);
+    try {
+      await updateDoc(doc(db, 'santri', selectedSantri.id), {
+        status: nextStatus,
+        daftarMerah: nextDaftarMerah,
+        tanggalDikeluarkan: nextTanggal,
+        alasanDikeluarkan: nextAlasan,
+        updatedAt: serverTimestamp(),
+      });
+      setMutasiConfirmStep(false);
+      setDrawerTab('profil');
+      setToast({
+        message: `Status ${selectedSantri.namaLengkap} diubah menjadi ${SANTRI_CATEGORY_META[mutasiTarget].label}. Riwayat akademik tetap tersimpan.`,
+        tone: 'success',
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `santri/${selectedSantri.id}`);
+      setMutasiError('Gagal menyimpan perubahan status.');
+    } finally {
+      setMutasiSaving(false);
     }
   };
 
@@ -448,9 +563,11 @@ export const SantriView: React.FC<SantriViewProps> = ({
     if (!isAdmin) return;
     try {
       await deleteDoc(doc(db, 'santri', santri.id));
-      if (selectedSantri?.id === santri.id) {
-        setSelectedSantri(null);
+      setConfirmDeleteId(null);
+      if (selectedSantriId === santri.id) {
+        setSelectedSantriId(null);
       }
+      setToast({ message: `Data ${santri.namaLengkap} dihapus.`, tone: 'success' });
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `santri/${santri.id}`);
     }
@@ -479,9 +596,9 @@ export const SantriView: React.FC<SantriViewProps> = ({
         s.jenjang || 'Madin',
         s.kelasMarhalah,
         s.asrama,
-        s.namaWali,
-        s.kontakWali,
-        s.status,
+        isSentinelWali(s.namaWali) ? '' : s.namaWali,
+        isSentinelKontak(s.kontakWali) ? '' : s.kontakWali,
+        SANTRI_CATEGORY_META[getSantriCategory(s)].label,
         s.capaianHafalanJuz,
         s.targetHafalanJuz,
       ])
@@ -495,32 +612,37 @@ export const SantriView: React.FC<SantriViewProps> = ({
 
   const detailAbsensi = useMemo(() => {
     if (!selectedSantri) return [];
-    return absensiList.filter((a) => a.santriId === selectedSantri.id).slice(0, 5);
+    return absensiList.filter((a) => a.santriId === selectedSantri.id).slice(0, 8);
   }, [selectedSantri, absensiList]);
 
+  const statusTabs: Array<{ id: StatusTabFilter; label: string }> = [
+    { id: 'aktif', label: 'Aktif' },
+    { id: 'alumni', label: 'Lulus / Alumni' },
+    { id: 'boyong', label: 'Boyong' },
+    { id: 'dikeluarkan', label: 'Dikeluarkan' },
+    { id: 'semua', label: 'Semua' },
+  ];
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
             {isAdmin ? 'Database Santri' : 'Daftar Santri'}
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            {isAdmin ? 'Data induk santri' : 'Daftar santri aktif untuk pencatatan nilai dan absensi'}{' '}
-            {userJenjangAkses === 'Semua'
-              ? 'lintas jenjang TPQ, Madin, dan Sekolah'
-              : `khusus jenjang ${userJenjangAkses}`}
+          <p className="text-sm text-slate-500 mt-0.5">
+            {statusCounts.aktif} aktif · {statusCounts.alumni} alumni · {statusCounts.boyong} boyong · {statusCounts.dikeluarkan} dikeluarkan
           </p>
         </div>
-        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {isAdmin && (
             <button
               type="button"
               onClick={() => setIsKelasModalOpen(true)}
-              className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 sm:py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
-              <Layers className="w-4 h-4" />
+              <Layers className="w-3.5 h-3.5" />
               Kelola Kelas
             </button>
           )}
@@ -528,9 +650,9 @@ export const SantriView: React.FC<SantriViewProps> = ({
             <button
               type="button"
               onClick={() => setBatchUploadOpen(true)}
-              className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 sm:py-2 text-sm font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
-              <FileSpreadsheet className="w-4 h-4" />
+              <FileSpreadsheet className="w-3.5 h-3.5" />
               Batch Upload
             </button>
           )}
@@ -538,62 +660,88 @@ export const SantriView: React.FC<SantriViewProps> = ({
             type="button"
             onClick={handleExportCSV}
             disabled={filteredSantri.length === 0}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
           >
-            <Download className="w-4 h-4" />
+            <Download className="w-3.5 h-3.5" />
             Unduh CSV
           </button>
           {isAdmin && (
             <button
               type="button"
               onClick={openCreateModal}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5" />
               Tambah Santri
             </button>
           )}
         </div>
       </div>
 
-      {/* Filters Toolbar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3 sm:gap-4">
-        <div className="relative flex-1 w-full xl:max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+      {/* Status Quick Tabs */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        {statusTabs.map((tab) => {
+          const active = statusTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setStatusTab(tab.id)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                active
+                  ? 'bg-teal-700 text-white border-teal-700'
+                  : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:bg-slate-50'
+              }`}
+            >
+              <span>{tab.label}</span>
+              <span
+                className={`tabular-nums ${
+                  active ? 'text-teal-100' : 'text-slate-400'
+                }`}
+              >
+                {statusCounts[tab.id]}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Compact Search & Filter Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-col md:flex-row md:items-center gap-2.5">
+        <div className="relative flex-1 min-w-0">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari nama santri, NISN, asrama, atau wali..."
-            className="w-full pl-9 pr-4 py-2.5 sm:py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+            placeholder="Cari nama santri, NIS/ID, kelas, atau wali..."
+            className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
           />
         </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+        <div className="flex items-center gap-2 shrink-0">
           {userJenjangAkses === 'Semua' && (
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto max-w-full">
-              {['Semua', ...JENJANG_LIST].map((j) => (
-                <button
-                  key={j}
-                  type="button"
-                  onClick={() => setJenjangFilter(j)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    jenjangFilter === j
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
+            <select
+              value={jenjangFilter}
+              onChange={(e) => {
+                setJenjangFilter(e.target.value);
+                setKelasFilter('Semua');
+              }}
+              aria-label="Filter Jenjang"
+              className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+            >
+              <option value="Semua">Semua Jenjang</option>
+              {JENJANG_LIST.map((j) => (
+                <option key={j} value={j}>
                   {j}
-                </button>
+                </option>
               ))}
-            </div>
+            </select>
           )}
-
           <select
             value={kelasFilter}
             onChange={(e) => setKelasFilter(e.target.value)}
             aria-label="Filter Kelas"
-            className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+            className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700 max-w-[190px]"
           >
             {kelasOptions.map((k) => (
               <option key={k} value={k}>
@@ -601,169 +749,73 @@ export const SantriView: React.FC<SantriViewProps> = ({
               </option>
             ))}
           </select>
-
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto max-w-full">
-            {['Semua', 'Menetap', 'Kalong', 'Alumni', 'Dikeluarkan'].map((st) => {
-              const isBlacklistTab = st === 'Dikeluarkan';
-              return (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setStatusFilter(st)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    statusFilter === st
-                      ? isBlacklistTab
-                        ? 'bg-red-700 text-white shadow-sm'
-                        : 'bg-white text-slate-900 shadow-sm'
-                      : isBlacklistTab && daftarMerahCount > 0
-                        ? 'text-red-700 hover:bg-red-50'
-                        : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {isBlacklistTab
-                    ? `Daftar Merah${daftarMerahCount > 0 ? ` (${daftarMerahCount})` : ''}`
-                    : st}
-                </button>
-              );
-            })}
-          </div>
         </div>
       </div>
 
-      {statusFilter === 'Dikeluarkan' && (
-        <div className="bg-red-50 border border-red-200 rounded-xl p-4 flex items-start gap-3">
-          <ShieldAlert className="w-5 h-5 text-red-700 shrink-0 mt-0.5" />
-          <div className="text-xs sm:text-sm text-red-950 space-y-0.5">
-            <p className="font-semibold text-red-800">
-              Daftar Merah — Santri Dikeluarkan dari Pondok
-            </p>
-            <p className="text-red-800/90">
-              Santri dengan status Dikeluarkan otomatis masuk Daftar Merah, dikeluarkan dari daftar presensi & penilaian aktif, dan diblokir bila didaftarkan ulang.
-            </p>
-          </div>
+      {/* Notice for Daftar Merah tab */}
+      {statusTab === 'dikeluarkan' && (
+        <div className="bg-red-50/70 border border-red-200 rounded-xl px-4 py-3 flex items-start gap-2.5 text-xs text-red-900">
+          <ShieldAlert className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            Santri berstatus <strong>Dikeluarkan</strong> tercatat di Daftar Merah dan diblokir bila didaftarkan ulang. Seluruh riwayat nilai tetap tersimpan.
+          </p>
         </div>
       )}
 
-      {/* Main Data Table (Desktop) & Card List (Mobile) */}
+      {/* Core Data Table (5 columns only) */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         {filteredSantri.length === 0 ? (
-          <div className="p-8 sm:p-10 text-center space-y-3">
+          <div className="p-10 text-center space-y-3">
             <p className="text-sm font-medium text-slate-900">
               {scopedSantri.length === 0
                 ? 'Belum ada data santri terdaftar'
-                : 'Tidak ada santri yang sesuai filter pencarian'}
+                : 'Tidak ada santri pada filter ini'}
             </p>
-            <p className="text-sm text-slate-500 max-w-md mx-auto">
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
               {isAdmin
-                ? 'Tambahkan data santri untuk mulai mencatat absensi harian dan laporan perkembangan belajar.'
-                : 'Belum ada data santri yang diinput oleh Tata Usaha / Admin Pondok pada jenjang ini.'}
+                ? 'Tambahkan santri baru atau pilih tab status lain untuk melihat data santri.'
+                : 'Belum ada data santri yang diinput oleh Admin / TU pada jenjang ini.'}
             </p>
             {isAdmin && scopedSantri.length === 0 && (
               <button
                 type="button"
                 onClick={openCreateModal}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
               >
-                <Plus className="w-4 h-4" />
-                Input Santri Pertama
+                <Plus className="w-3.5 h-3.5" />
+                Tambah Santri Pertama
               </button>
             )}
           </div>
         ) : (
           <>
-            {/* Mobile Card List */}
+            {/* Mobile List */}
             <div className="md:hidden divide-y divide-slate-100">
               {filteredSantri.map((s) => {
-                const sJenjang = s.jenjang || 'Madin';
-                const isBlacklisted =
-                  s.status === 'Dikeluarkan' || Boolean(s.daftarMerah);
-                const pct =
-                  s.targetHafalanJuz > 0
-                    ? Math.min(
-                        100,
-                        Math.round((s.capaianHafalanJuz / s.targetHafalanJuz) * 100)
-                      )
-                    : 0;
-                const statusColor = isBlacklisted
-                  ? 'text-red-700'
-                  : s.status === 'Menetap' || s.status === 'Aktif'
-                    ? 'text-emerald-700'
-                    : s.status === 'Kalong' || s.status === 'Izin Pulang'
-                      ? 'text-sky-700'
-                      : 'text-slate-500';
-
+                const category = getSantriCategory(s);
+                const meta = SANTRI_CATEGORY_META[category];
                 return (
-                  <div
-                    key={s.id}
-                    onClick={() => setSelectedSantri(s)}
-                    className={`p-4 space-y-2.5 cursor-pointer ${
-                      isBlacklisted ? 'bg-red-50/40 active:bg-red-50/70' : 'active:bg-slate-50'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="font-semibold text-slate-900 text-sm truncate">
-                          {s.namaLengkap}
-                        </p>
-                        <p className="text-xs font-mono tabular-nums text-slate-500 mt-0.5">
-                          {s.nis}
-                        </p>
-                      </div>
-                      <span className={`text-xs font-semibold shrink-0 text-right ${statusColor}`}>
-                        {isBlacklisted ? 'Daftar Merah · Dikeluarkan' : s.status}
-                      </span>
-                    </div>
-
-                    <div className="text-xs text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
-                      <span>
-                        <strong className="text-slate-800">{sJenjang}</strong> · {s.kelasMarhalah}
-                      </span>
-                      <span>{s.jenisKelamin} · {s.asrama}</span>
-                    </div>
-
-                    {isBlacklisted && (
-                      <p className="text-[11px] font-medium text-red-700">
-                        Tidak diterima kembali{s.alasanDikeluarkan ? ` · ${s.alasanDikeluarkan}` : ''}
+                  <div key={s.id} className="p-4 flex items-center justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <p className="font-medium text-sm text-slate-900 truncate">
+                        {s.namaLengkap}
                       </p>
-                    )}
-
-                    <div className="flex items-center justify-between gap-3 pt-1">
-                      <div className="flex items-center gap-2 min-w-0 flex-1">
-                        <div className="w-16 h-1.5 bg-slate-100 rounded-full overflow-hidden shrink-0">
-                          <div
-                            className="h-full bg-teal-700 rounded-full"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                        <span className="text-xs font-mono tabular-nums text-slate-600 truncate">
-                          {s.capaianHafalanJuz}/{s.targetHafalanJuz} Juz · {s.namaWali}
-                        </span>
-                      </div>
-
-                      {isAdmin && (
-                        <div
-                          className="inline-flex items-center gap-1 shrink-0"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(s)}
-                            aria-label={`Ubah ${s.namaLengkap}`}
-                            className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(s)}
-                            aria-label={`Hapus ${s.namaLengkap}`}
-                            className="p-2 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      )}
+                      <p className="text-xs text-slate-500 truncate">
+                        <span className="font-mono tabular-nums">{s.nis}</span> · {s.jenjang || 'Madin'} / {s.kelasMarhalah}
+                      </p>
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded-full border ${meta.badgeClass}`}
+                      >
+                        {meta.label}
+                      </span>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => openDetailDrawer(s)}
+                      className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Detail / Edit
+                    </button>
                   </div>
                 );
               })}
@@ -774,112 +826,60 @@ export const SantriView: React.FC<SantriViewProps> = ({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
-                    <th className="py-3 px-5">NISN</th>
-                    <th className="py-3 px-4">Nama Santri</th>
-                    <th className="py-3 px-4">Jenjang & Kelas</th>
-                    <th className="py-3 px-4">Wali Santri</th>
-                    <th className="py-3 px-4">Hafalan</th>
+                    <th className="py-3 px-5">Nama Lengkap</th>
+                    <th className="py-3 px-4">NIS / ID</th>
+                    <th className="py-3 px-4">Jenjang / Kelas</th>
                     <th className="py-3 px-4">Status</th>
-                    {isAdmin && <th className="py-3 px-5 text-right">Tindakan</th>}
+                    <th className="py-3 px-5 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {filteredSantri.map((s) => {
-                    const sJenjang = s.jenjang || 'Madin';
-                    const isBlacklisted =
-                      s.status === 'Dikeluarkan' || Boolean(s.daftarMerah);
-                    const pct =
-                      s.targetHafalanJuz > 0
-                        ? Math.min(
-                            100,
-                            Math.round((s.capaianHafalanJuz / s.targetHafalanJuz) * 100)
-                          )
-                        : 0;
-                    const statusColor = isBlacklisted
-                      ? 'text-red-700'
-                      : s.status === 'Menetap' || s.status === 'Aktif'
-                        ? 'text-emerald-700'
-                        : s.status === 'Kalong' || s.status === 'Izin Pulang'
-                          ? 'text-sky-700'
-                          : 'text-slate-500';
-
+                    const category = getSantriCategory(s);
+                    const meta = SANTRI_CATEGORY_META[category];
                     return (
                       <tr
                         key={s.id}
-                        onClick={() => setSelectedSantri(s)}
-                        className={`transition-colors cursor-pointer ${
-                          isBlacklisted ? 'bg-red-50/40 hover:bg-red-50/70' : 'hover:bg-slate-50/80'
-                        }`}
+                        className="hover:bg-slate-50/70 transition-colors"
                       >
-                        <td className="py-3 px-5 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
-                          {s.nis}
-                        </td>
-                        <td className="py-3 px-4">
+                        <td className="py-3 px-5">
                           <div className="font-medium text-slate-900">
                             {s.namaLengkap}
                           </div>
-                          <div className="text-xs text-slate-500">
-                            {s.jenisKelamin} · {s.asrama}
-                          </div>
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="font-medium text-slate-800">{sJenjang}</div>
-                          <div className="text-xs text-slate-500">{s.kelasMarhalah}</div>
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="text-slate-800">{s.namaWali}</div>
-                          <div className="text-xs font-mono tabular-nums text-slate-500">
-                            {s.kontakWali}
-                          </div>
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="flex items-center gap-2">
-                            <div className="w-20 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                              <div
-                                className="h-full bg-teal-700 rounded-full"
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                            <span className="text-xs font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                              {s.capaianHafalanJuz}/{s.targetHafalanJuz} Juz
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          <div className={`text-xs font-semibold ${statusColor}`}>
-                            {isBlacklisted ? 'Daftar Merah · Dikeluarkan' : s.status}
-                          </div>
-                          {isBlacklisted && (
-                            <div className="text-[11px] text-red-600">
-                              Tidak diterima kembali
+                          {s.namaArab && (
+                            <div
+                              dir="rtl"
+                              lang="ar"
+                              className="font-arabic text-sm text-slate-500 text-right max-w-[240px]"
+                            >
+                              {s.namaArab}
                             </div>
                           )}
                         </td>
-                        {isAdmin && (
-                          <td
-                            className="py-3 px-5 text-right"
-                            onClick={(e) => e.stopPropagation()}
+                        <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
+                          {s.nis}
+                        </td>
+                        <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
+                          <span>{s.jenjang || 'Madin'}</span>
+                          <span className="text-slate-300 mx-1.5">/</span>
+                          <span>{s.kelasMarhalah}</span>
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-0.5 text-xs font-medium rounded-full border ${meta.badgeClass}`}
                           >
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => openEditModal(s)}
-                                aria-label={`Ubah ${s.namaLengkap}`}
-                                className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors"
-                              >
-                                <Edit3 className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDelete(s)}
-                                aria-label={`Hapus ${s.namaLengkap}`}
-                                className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </td>
-                        )}
+                            {meta.label}
+                          </span>
+                        </td>
+                        <td className="py-3 px-5 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openDetailDrawer(s)}
+                            className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:border-slate-300 rounded-lg transition-colors cursor-pointer"
+                          >
+                            Detail / Edit
+                          </button>
+                        </td>
                       </tr>
                     );
                   })}
@@ -890,584 +890,880 @@ export const SantriView: React.FC<SantriViewProps> = ({
         )}
       </div>
 
-      {/* Detail Drawer */}
+      {/* Detail & Mutasi Status Drawer */}
       {selectedSantri && (
-        <div className="fixed inset-0 z-40 bg-slate-950/30 flex justify-end">
-          <div className="w-full max-w-lg bg-white h-full border-l border-slate-200 flex flex-col overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
-              <div>
-                <p className="text-xs font-mono tabular-nums text-slate-500">
-                  NISN {selectedSantri.nis} · {selectedSantri.jenjang || 'Madin'} · {selectedSantri.jenisKelamin}
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Detail Santri"
+          className="fixed inset-0 z-40 bg-slate-950/30 flex justify-end"
+          onClick={() => setSelectedSantriId(null)}
+        >
+          <div
+            className="w-full max-w-lg bg-white h-full border-l border-slate-200 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-4">
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-semibold text-slate-900 truncate">
+                    {selectedSantri.namaLengkap}
+                  </h2>
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded-full border shrink-0 ${
+                      SANTRI_CATEGORY_META[getSantriCategory(selectedSantri)].badgeClass
+                    }`}
+                  >
+                    {SANTRI_CATEGORY_META[getSantriCategory(selectedSantri)].label}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 font-mono tabular-nums">
+                  {selectedSantri.nis} · {selectedSantri.jenjang || 'Madin'} / {selectedSantri.kelasMarhalah}
                 </p>
-                <h2 className="text-lg font-bold text-slate-900">
-                  {selectedSantri.namaLengkap}
-                </h2>
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedSantri(null)}
-                aria-label="Tutup profil santri"
-                className="p-2 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100"
+                onClick={() => setSelectedSantriId(null)}
+                aria-label="Tutup detail santri"
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-6">
-              {(selectedSantri.status === 'Dikeluarkan' || selectedSantri.daftarMerah) && (
-                <div className="bg-red-50 border border-red-200 rounded-lg p-4 space-y-1">
-                  <div className="flex items-center gap-2 text-xs font-bold text-red-800 uppercase tracking-wide">
-                    <ShieldAlert className="w-4 h-4" />
-                    Daftar Merah · Dikeluarkan (Tidak Diterima Kembali)
-                  </div>
-                  {selectedSantri.tanggalDikeluarkan && (
-                    <p className="text-xs text-red-700">
-                      Tanggal Dikeluarkan: {formatTanggalIndonesia(selectedSantri.tanggalDikeluarkan)}
-                    </p>
-                  )}
-                  {selectedSantri.alasanDikeluarkan && (
-                    <p className="text-xs text-red-900 pt-0.5">
-                      Alasan: {selectedSantri.alasanDikeluarkan}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-4 pb-5 border-b border-slate-200 text-sm">
-                <div>
-                  <span className="text-xs text-slate-500 block">Jenjang & Kelas</span>
-                  <span className="font-medium text-slate-900">
-                    {selectedSantri.jenjang || 'Madin'} · {selectedSantri.kelasMarhalah}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-xs text-slate-500 block">Asrama / Kelompok</span>
-                  <span className="font-medium text-slate-900">{selectedSantri.asrama}</span>
-                </div>
-                <div>
-                  <span className="text-xs text-slate-500 block">Wali Santri</span>
-                  <span className="font-medium text-slate-900">{selectedSantri.namaWali}</span>
-                </div>
-                <div>
-                  <span className="text-xs text-slate-500 block">Kontak Wali</span>
-                  <span className="font-mono tabular-nums text-slate-900">{selectedSantri.kontakWali}</span>
-                </div>
-                <div>
-                  <span className="text-xs text-slate-500 block">Capaian Hafalan</span>
-                  <span className="font-mono tabular-nums font-semibold text-teal-700">
-                    {selectedSantri.capaianHafalanJuz} / {selectedSantri.targetHafalanJuz} Juz
-                  </span>
-                </div>
-                <div>
-                  <span className="text-xs text-slate-500 block">Status</span>
-                  <span
-                    className={`font-medium ${
-                      selectedSantri.status === 'Dikeluarkan' || selectedSantri.daftarMerah
-                        ? 'text-red-700 font-semibold'
-                        : 'text-slate-900'
+            {/* Drawer Tabs */}
+            <div className="px-6 border-b border-slate-200 flex items-center gap-5 text-xs font-medium">
+              {(
+                [
+                  { id: 'profil', label: 'Profil' },
+                  ...(isAdmin ? [{ id: 'mutasi' as DrawerTab, label: 'Mutasi Status' }] : []),
+                  { id: 'riwayat', label: `Riwayat Belajar (${detailLaporan.length})` },
+                ] as Array<{ id: DrawerTab; label: string }>
+              ).map((tab) => {
+                const active = drawerTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setDrawerTab(tab.id);
+                      setMutasiConfirmStep(false);
+                      setMutasiError(null);
+                    }}
+                    className={`py-3 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'border-teal-700 text-teal-800'
+                        : 'border-transparent text-slate-500 hover:text-slate-900'
                     }`}
                   >
-                    {selectedSantri.status === 'Dikeluarkan' || selectedSantri.daftarMerah
-                      ? 'Daftar Merah · Dikeluarkan'
-                      : selectedSantri.status}
-                  </span>
-                </div>
-              </div>
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
 
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    Riwayat Laporan Pembelajaran ({detailLaporan.length})
-                  </h3>
-                  {selectedSantri.status !== 'Dikeluarkan' && !selectedSantri.daftarMerah && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const id = selectedSantri.id;
-                        setSelectedSantri(null);
-                        onAddLaporanForSantri(id);
-                      }}
-                      className="text-xs font-medium text-teal-700 hover:text-teal-800"
+            {/* Drawer Body */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              {drawerTab === 'profil' && (
+                <>
+                  {selectedSantri.namaArab && (
+                    <p
+                      dir="rtl"
+                      lang="ar"
+                      className="font-arabic text-xl text-slate-800 text-right pb-3 border-b border-slate-100"
                     >
-                      + Catat Laporan Baru
-                    </button>
+                      {selectedSantri.namaArab}
+                    </p>
                   )}
-                </div>
 
-                {detailLaporan.length === 0 ? (
-                  <p className="text-sm text-slate-500">
-                    Belum ada laporan akademik tercatat untuk santri ini.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
-                    {detailLaporan.map((lap) => (
-                      <div key={lap.id} className="p-3.5 space-y-1.5">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-slate-900">
-                            {lap.periode} ({lap.jenisPeriode})
-                          </span>
-                          <span className="font-semibold text-teal-700">
-                            {lap.predikat}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-600">
-                          {lap.hafalanSuratTerakhir} · {lap.kitabMateri}
+                  {getSantriCategory(selectedSantri) !== 'aktif' && (
+                    <div
+                      className={`border rounded-lg p-3.5 text-xs space-y-1 ${
+                        getSantriCategory(selectedSantri) === 'dikeluarkan'
+                          ? 'bg-red-50/70 border-red-200 text-red-900'
+                          : getSantriCategory(selectedSantri) === 'boyong'
+                            ? 'bg-amber-50/70 border-amber-200 text-amber-900'
+                            : 'bg-sky-50/70 border-sky-200 text-sky-900'
+                      }`}
+                    >
+                      <p className="font-semibold">
+                        Status: {SANTRI_CATEGORY_META[getSantriCategory(selectedSantri)].label}
+                      </p>
+                      {selectedSantri.tanggalDikeluarkan && (
+                        <p>
+                          Tanggal: {formatTanggalIndonesia(selectedSantri.tanggalDikeluarkan)}
                         </p>
-                        {lap.catatanPerkembangan && (
-                          <p className="text-xs text-slate-700 pt-1">
-                            “{lap.catatanPerkembangan}”
-                          </p>
+                      )}
+                      {parseMutationNote(selectedSantri.alasanDikeluarkan) && (
+                        <p>
+                          Catatan: {parseMutationNote(selectedSantri.alasanDikeluarkan)}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-4 text-sm">
+                    <div>
+                      <dt className="text-xs text-slate-500">Jenjang / Kelas</dt>
+                      <dd className="font-medium text-slate-900 mt-0.5">
+                        {selectedSantri.jenjang || 'Madin'} / {selectedSantri.kelasMarhalah}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-slate-500">Kategori / Jenis</dt>
+                      <dd className="font-medium text-slate-900 mt-0.5">
+                        {selectedSantri.jenisKelamin} · {getSantriSubLabel(selectedSantri.status)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-slate-500">Asrama / Kamar</dt>
+                      <dd className="font-medium text-slate-900 mt-0.5">
+                        {selectedSantri.asrama || '—'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-slate-500">Tenant (pondokId)</dt>
+                      <dd className="font-mono text-xs text-slate-700 mt-1">
+                        {selectedSantri.pondokId || activePondokId}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-slate-500">Nama Wali</dt>
+                      <dd className="font-medium text-slate-900 mt-0.5">
+                        {isSentinelWali(selectedSantri.namaWali)
+                          ? 'Belum diisi'
+                          : selectedSantri.namaWali}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-slate-500">No. WA Wali</dt>
+                      <dd className="font-mono tabular-nums text-slate-900 mt-0.5">
+                        {isSentinelKontak(selectedSantri.kontakWali)
+                          ? 'Belum diisi'
+                          : selectedSantri.kontakWali}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-slate-500">Capaian Hafalan</dt>
+                      <dd className="font-mono tabular-nums font-medium text-teal-800 mt-0.5">
+                        {selectedSantri.capaianHafalanJuz} / {selectedSantri.targetHafalanJuz} Juz
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {isAdmin && (
+                    <div className="pt-5 border-t border-slate-200 space-y-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(selectedSantri)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          Edit Data Santri
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDrawerTab('mutasi')}
+                          className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+                        >
+                          Mutasi Status
+                        </button>
+                      </div>
+
+                      <div className="pt-3 border-t border-slate-100">
+                        {confirmDeleteId === selectedSantri.id ? (
+                          <div className="bg-red-50 border border-red-200 rounded-lg p-3 space-y-2.5 text-xs">
+                            <p className="text-red-900">
+                              Hapus permanen data <strong>{selectedSantri.namaLengkap}</strong>? Untuk lulus/boyong/dikeluarkan, gunakan tab <strong>Mutasi Status</strong> agar riwayat tetap tersimpan.
+                            </p>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(selectedSantri)}
+                                className="px-3 py-1.5 font-medium text-white bg-red-700 hover:bg-red-800 rounded-md cursor-pointer"
+                              >
+                                Ya, Hapus Permanen
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-3 py-1.5 font-medium text-slate-700 bg-white border border-slate-200 rounded-md cursor-pointer"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(selectedSantri.id)}
+                            className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-red-700 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Hapus permanen entri salah input
+                          </button>
                         )}
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                    </div>
+                  )}
+                </>
+              )}
 
-              <div className="space-y-3">
-                <h3 className="text-sm font-semibold text-slate-900">
-                  Presensi Terkini
-                </h3>
-                {detailAbsensi.length === 0 ? (
-                  <p className="text-sm text-slate-500">
-                    Belum ada catatan absensi.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
-                    {detailAbsensi.map((a) => (
-                      <div
-                        key={a.id}
-                        className="px-3.5 py-2.5 flex items-center justify-between text-xs"
-                      >
-                        <span className="text-slate-600 tabular-nums">
-                          {formatTanggalIndonesia(a.tanggal)} · {a.sesi}
-                        </span>
-                        <span className="font-semibold text-slate-900">
-                          {a.status}
-                        </span>
-                      </div>
-                    ))}
+              {drawerTab === 'mutasi' && isAdmin && (
+                <form onSubmit={handleSaveMutation} className="space-y-4">
+                  <div className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3 leading-relaxed">
+                    Perubahan status dilakukan dengan <strong>update / merge</strong> dokumen santri. Seluruh riwayat nilai, mukhafadhoh, akhlak, dan syahadah tetap tersimpan dan tidak dihapus.
                   </div>
-                )}
-              </div>
+
+                  {mutasiError && (
+                    <div className="text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                      {mutasiError}
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    <label className="block text-xs font-medium text-slate-700">
+                      Pilih Status Tujuan
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(['aktif', 'alumni', 'boyong', 'dikeluarkan'] as SantriStatusCategory[]).map(
+                        (cat) => {
+                          const selected = mutasiTarget === cat;
+                          const meta = SANTRI_CATEGORY_META[cat];
+                          return (
+                            <button
+                              key={cat}
+                              type="button"
+                              onClick={() => {
+                                setMutasiTarget(cat);
+                                setMutasiConfirmStep(false);
+                                setMutasiError(null);
+                              }}
+                              className={`text-left p-3 rounded-lg border text-xs transition-colors cursor-pointer ${
+                                selected
+                                  ? `${meta.badgeClass} font-semibold`
+                                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              {meta.label}
+                            </button>
+                          );
+                        }
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500">
+                      {SANTRI_CATEGORY_META[mutasiTarget].description}
+                    </p>
+                  </div>
+
+                  {mutasiTarget === 'aktif' && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Mode Mukim
+                      </label>
+                      <select
+                        value={mutasiAktifMode}
+                        onChange={(e) =>
+                          setMutasiAktifMode(e.target.value as 'Menetap' | 'Kalong')
+                        }
+                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                      >
+                        <option value="Menetap">Aktif — Mukim (Menetap)</option>
+                        <option value="Kalong">Aktif — Kalong (Pulang Pergi)</option>
+                      </select>
+                    </div>
+                  )}
+
+                  {mutasiTarget !== 'aktif' && (
+                    <>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          {mutasiTarget === 'alumni'
+                            ? 'Tanggal / Tahun Lulus'
+                            : mutasiTarget === 'boyong'
+                              ? 'Tanggal Boyong'
+                              : 'Tanggal Dikeluarkan'}
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={mutasiTanggal}
+                          onChange={(e) => {
+                            setMutasiTanggal(e.target.value);
+                            setMutasiConfirmStep(false);
+                          }}
+                          className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          {mutasiTarget === 'alumni'
+                            ? 'Catatan Kelulusan (Opsional)'
+                            : mutasiTarget === 'boyong'
+                              ? 'Alasan / Keterangan Pindah (Wajib)'
+                              : 'Alasan Dikeluarkan'}
+                        </label>
+                        <textarea
+                          rows={3}
+                          maxLength={FIELD_LIMITS.ALASAN_KELUAR_MAX - 10}
+                          required={mutasiTarget === 'boyong'}
+                          value={mutasiCatatan}
+                          onChange={(e) => {
+                            setMutasiCatatan(e.target.value);
+                            setMutasiConfirmStep(false);
+                          }}
+                          placeholder={
+                            mutasiTarget === 'alumni'
+                              ? 'Contoh: Khotam Madin Wustho angkatan 2026...'
+                              : mutasiTarget === 'boyong'
+                                ? 'Contoh: Pindah domisili bersama orang tua...'
+                                : 'Catatan keputusan pengasuh...'
+                          }
+                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  {mutasiTarget === 'dikeluarkan' && mutasiConfirmStep && (
+                    <div className="bg-red-50 border border-red-200 rounded-lg p-3.5 text-xs text-red-900 space-y-1">
+                      <p className="font-semibold">
+                        Konfirmasi Pengeluaran Santri
+                      </p>
+                      <p>
+                        Santri <strong>{selectedSantri.namaLengkap}</strong> akan dipindahkan ke status <strong>Dikeluarkan (Daftar Merah)</strong>. Data akademik tetap tersimpan. Klik tombol konfirmasi di bawah untuk melanjutkan.
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2">
+                      {mutasiSaving && (
+                        <IslamicLoadingState
+                          variant="inline"
+                          label="Menyimpan mutasi..."
+                          className="mr-auto"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMutasiConfirmStep(false);
+                          setDrawerTab('profil');
+                        }}
+                      className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={mutasiSaving}
+                      className={`px-4 py-2 text-xs font-medium text-white disabled:opacity-60 rounded-lg cursor-pointer ${
+                        mutasiTarget === 'dikeluarkan'
+                          ? 'bg-red-700 hover:bg-red-800'
+                          : 'bg-teal-700 hover:bg-teal-800'
+                      }`}
+                    >
+                      {mutasiSaving
+                        ? 'Menyimpan...'
+                        : mutasiTarget === 'dikeluarkan' && mutasiConfirmStep
+                          ? 'Konfirmasi Keluarkan'
+                          : 'Simpan Perubahan Status'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {drawerTab === 'riwayat' && (
+                <div className="space-y-6">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-semibold text-slate-900">
+                        Laporan Pembelajaran ({detailLaporan.length})
+                      </h3>
+                      {getSantriCategory(selectedSantri) !== 'dikeluarkan' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const id = selectedSantri.id;
+                            setSelectedSantriId(null);
+                            onAddLaporanForSantri(id);
+                          }}
+                          className="text-xs font-medium text-teal-700 hover:text-teal-800 cursor-pointer"
+                        >
+                          + Input Nilai
+                        </button>
+                      )}
+                    </div>
+
+                    {detailLaporan.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        Belum ada laporan akademik tercatat untuk santri ini.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+                        {detailLaporan.map((lap) => (
+                          <div key={lap.id} className="p-3.5 space-y-1">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-medium text-slate-900">
+                                {lap.periode} · {lap.kitabMateri}
+                              </span>
+                              <span className="font-medium text-teal-700">
+                                {lap.predikat}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-500">
+                              {lap.hafalanSuratTerakhir} · {lap.jenisPeriode}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-3">
+                    <h3 className="text-xs font-semibold text-slate-900">
+                      Presensi Terkini
+                    </h3>
+                    {detailAbsensi.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        Belum ada catatan absensi.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+                        {detailAbsensi.map((a) => (
+                          <div
+                            key={a.id}
+                            className="px-3.5 py-2.5 flex items-center justify-between text-xs"
+                          >
+                            <span className="text-slate-600 tabular-nums">
+                              {formatTanggalIndonesia(a.tanggal)} · {a.sesi}
+                            </span>
+                            <span className="font-medium text-slate-900">{a.status}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* Create/Edit Modal */}
+      {/* 2-Stage Create / Edit Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-xl overflow-hidden">
-            <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="text-base font-semibold text-slate-900">
-                {editingSantri ? 'Ubah Data Santri' : 'Tambah Santri Baru'}
-              </h2>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={editingSantri ? 'Edit Data Santri' : 'Tambah Santri'}
+          className="fixed inset-0 z-50 bg-slate-950/35 flex items-center justify-center p-3 sm:p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  {editingSantri ? 'Edit Data Santri' : 'Tambah Santri Baru'}
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Isi bagian inti terlebih dahulu; data pelengkap boleh menyusul.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                aria-label="Tutup form santri"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="p-4 sm:p-6 space-y-4 max-h-[84vh] overflow-y-auto">
-              {formError && (
-                <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-2.5">
-                  {formError}
-                </div>
-              )}
+            {/* 2-Stage Selector */}
+            <div className="px-5 py-2.5 bg-slate-50 border-b border-slate-200 grid grid-cols-2 gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setFormStage(1)}
+                className={`py-2 px-3 text-xs font-medium rounded-lg border text-left transition-colors cursor-pointer ${
+                  formStage === 1
+                    ? 'bg-white text-teal-800 border-teal-200'
+                    : 'bg-transparent text-slate-600 border-transparent hover:bg-white/60'
+                }`}
+              >
+                1. Data Inti (Wajib)
+              </button>
+              <button
+                type="button"
+                onClick={() => setFormStage(2)}
+                className={`py-2 px-3 text-xs font-medium rounded-lg border text-left transition-colors cursor-pointer ${
+                  formStage === 2
+                    ? 'bg-white text-teal-800 border-teal-200'
+                    : 'bg-transparent text-slate-600 border-transparent hover:bg-white/60'
+                }`}
+              >
+                2. Data Pelengkap (Opsional)
+              </button>
+            </div>
 
-              {daftarMerahMatch && (
-                <div className="bg-red-50 border border-red-300 rounded-lg p-3.5 flex items-start gap-2.5 text-xs text-red-900">
-                  <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <p className="font-bold text-red-800">
-                      Peringatan Daftar Merah — Tidak Dapat Diterima Kembali
-                    </p>
+            <form onSubmit={handleSave} className="flex flex-col flex-1 min-h-0">
+              <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                {formError && (
+                  <div className="text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5">
+                    {formError}
+                  </div>
+                )}
+
+                {daftarMerahMatch && (
+                  <div className="bg-red-50 border border-red-200 rounded-lg p-3 flex items-start gap-2.5 text-xs text-red-900">
+                    <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
                     <p>
-                      Data cocok dengan santri yang pernah dikeluarkan:{' '}
-                      <strong>{daftarMerahMatch.namaLengkap}</strong> ({daftarMerahMatch.nis}).
-                      {daftarMerahMatch.alasanDikeluarkan
-                        ? ` Alasan: ${daftarMerahMatch.alasanDikeluarkan}.`
-                        : ''}
+                      <strong>Peringatan Daftar Merah:</strong> Data cocok dengan santri yang pernah dikeluarkan ({daftarMerahMatch.namaLengkap} · {daftarMerahMatch.nis}).
                     </p>
                   </div>
-                </div>
-              )}
+                )}
 
-              {!editingSantri && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 border border-slate-200 rounded-lg p-3">
-                  <div>
-                    <label
-                      htmlFor="nisn-date-input"
-                      className="block text-xs font-medium text-slate-700 mb-1"
-                    >
-                      Tanggal Masuk (Format NISN {PONDOK_CODE})
-                    </label>
-                    <input
-                      id="nisn-date-input"
-                      type="date"
-                      value={nisnDate}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setNisnDate(val);
-                        if (!manualNisnMode && val) {
-                          setForm({
-                            ...form,
-                            nis: generateNextNisnPPMT(
-                              santriList.map((s) => s.nis),
-                              PONDOK_CODE,
-                              val
-                            ),
-                          });
-                        }
-                      }}
-                      className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-                    />
-                  </div>
-                  <div className="flex flex-col justify-end">
-                    <p className="text-[11px] text-slate-500 leading-relaxed">
-                      Format otomatis: <span className="font-mono text-slate-800">PPMT + TglBlnThn + Urut</span> (contoh: <span className="font-mono text-slate-800">PPMT010120190001</span>).
-                    </p>
-                  </div>
-                </div>
-              )}
+                {formStage === 1 ? (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Nama Lengkap *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={form.namaLengkap}
+                          onChange={(e) => setForm({ ...form, namaLengkap: e.target.value })}
+                          placeholder="Nama sesuai akta"
+                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Nama Arab (Opsional)
+                        </label>
+                        <input
+                          type="text"
+                          dir="rtl"
+                          lang="ar"
+                          maxLength={FIELD_LIMITS.ARAB_NAMA_MAX}
+                          value={form.namaArab}
+                          onChange={(e) => setForm({ ...form, namaArab: e.target.value })}
+                          placeholder="أحمد زيدان"
+                          className="w-full px-3 py-2 text-sm font-arabic border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                        />
+                      </div>
+                    </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <label className="block text-xs font-medium text-slate-700">
-                      NISN ({PONDOK_CODE})
-                    </label>
-                    {!editingSantri && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (manualNisnMode) {
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="block text-xs font-medium text-slate-700">
+                            NIS / ID Unik *
+                          </label>
+                          {!editingSantri && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (manualNisnMode) {
+                                  setForm({
+                                    ...form,
+                                    nis: generateNextNisnPPMT(
+                                      santriList.map((s) => s.nis),
+                                      PONDOK_CODE,
+                                      nisnDate
+                                    ),
+                                  });
+                                }
+                                setManualNisnMode((v) => !v);
+                              }}
+                              className="text-[11px] font-medium text-teal-700 hover:text-teal-800 cursor-pointer"
+                            >
+                              {manualNisnMode ? 'Otomatis' : 'Manual'}
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          required
+                          readOnly={Boolean(editingSantri) || !manualNisnMode}
+                          disabled={Boolean(editingSantri)}
+                          value={form.nis}
+                          onChange={(e) =>
+                            setForm({ ...form, nis: e.target.value.toUpperCase() })
+                          }
+                          placeholder="PPMT010120260001"
+                          className={`w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700 ${
+                            Boolean(editingSantri) || !manualNisnMode
+                              ? 'bg-slate-50 text-slate-600'
+                              : 'bg-white'
+                          }`}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          pondokId (Tenant)
+                        </label>
+                        <input
+                          type="text"
+                          readOnly
+                          disabled
+                          value={editingSantri?.pondokId || activePondokId}
+                          className="w-full px-3 py-2 text-sm font-mono bg-slate-50 text-slate-500 border border-slate-200 rounded-lg cursor-not-allowed"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Jenjang *
+                        </label>
+                        <SearchableSelect
+                          disabled={userJenjangAkses !== 'Semua'}
+                          value={form.jenjang}
+                          searchPlaceholder="Cari jenjang..."
+                          options={JENJANG_LIST.map((j) => ({
+                            value: j,
+                            label: j === 'TPQ' ? "TPQ & Qur'an" : j,
+                          }))}
+                          onChange={(val) => {
+                            const nextJ = val as JenjangPendidikan;
+                            const nextKelas =
+                              getKelasOptionsForJenjang(nextJ, kelasPerJenjang)[0] ||
+                              JENJANG_RUBRICS[nextJ].defaultKelas;
                             setForm({
                               ...form,
-                              nis: generateNextNisnPPMT(
-                                santriList.map((s) => s.nis),
-                                PONDOK_CODE,
-                                nisnDate
-                              ),
+                              jenjang: nextJ,
+                              kelasMarhalah: nextKelas,
                             });
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Kelas / Marhalah *
+                        </label>
+                        <SearchableSelect
+                          value={form.kelasMarhalah}
+                          allowCustom
+                          searchPlaceholder="Cari atau ketik kelas..."
+                          options={formKelasOptions.map((k) => ({
+                            value: k,
+                            label: k,
+                          }))}
+                          onChange={(val) => setForm({ ...form, kelasMarhalah: val })}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Putra / Putri
+                        </label>
+                        <select
+                          value={form.jenisKelamin}
+                          onChange={(e) =>
+                            setForm({ ...form, jenisKelamin: e.target.value as JenisKelamin })
                           }
-                          setManualNisnMode((v) => !v);
-                        }}
-                        className="text-[11px] font-medium text-teal-700 hover:text-teal-800"
-                      >
-                        {manualNisnMode ? 'Otomatis' : 'Ubah Manual'}
-                      </button>
-                    )}
+                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                        >
+                          <option value="Putra">Putra</option>
+                          <option value="Putri">Putri</option>
+                        </select>
+                      </div>
+
+                      {!editingSantri ? (
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                            Status Awal *
+                          </label>
+                          <select
+                            value={form.status}
+                            onChange={(e) =>
+                              setForm({ ...form, status: e.target.value as StatusSantri })
+                            }
+                            className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                          >
+                            <option value="Menetap">Aktif — Mukim (Menetap)</option>
+                            <option value="Kalong">Aktif — Kalong (Pulang Pergi)</option>
+                          </select>
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                            Status Saat Ini
+                          </label>
+                          <div className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-slate-50 text-slate-600 flex items-center justify-between">
+                            <span>
+                              {SANTRI_CATEGORY_META[getSantriCategory(editingSantri)].label}
+                            </span>
+                            <span className="text-[11px] text-slate-400">Ubah via Mutasi</span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  <input
-                    type="text"
-                    required
-                    readOnly={!!editingSantri || !manualNisnMode}
-                    disabled={!!editingSantri}
-                    value={form.nis}
-                    onChange={(e) => setForm({ ...form, nis: e.target.value.toUpperCase() })}
-                    placeholder="PPMT010120190001"
-                    className={`w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700 ${
-                      !!editingSantri || !manualNisnMode
-                        ? 'bg-slate-50 text-slate-700'
-                        : 'bg-white'
-                    }`}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Sub Kategori / Jenjang
-                  </label>
-                  <select
-                    disabled={userJenjangAkses !== 'Semua'}
-                    value={form.jenjang}
-                    onChange={(e) => {
-                      const nextJ = e.target.value as JenjangPendidikan;
-                      const nextKelas =
-                        getKelasOptionsForJenjang(nextJ, kelasPerJenjang)[0] ||
-                        JENJANG_RUBRICS[nextJ].defaultKelas;
-                      setManualKelasMode(false);
-                      setForm({
-                        ...form,
-                        jenjang: nextJ,
-                        kelasMarhalah: nextKelas,
-                        asrama: JENJANG_RUBRICS[nextJ].defaultAsrama,
-                      });
-                    }}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white disabled:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-                  >
-                    {JENJANG_LIST.map((j) => (
-                      <option key={j} value={j}>
-                        {j}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Kategori
-                  </label>
-                  <select
-                    value={form.jenisKelamin}
-                    onChange={(e) =>
-                      setForm({ ...form, jenisKelamin: e.target.value as JenisKelamin })
-                    }
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-                  >
-                    <option value="Putra">Putra</option>
-                    <option value="Putri">Putri</option>
-                  </select>
-                </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Nama Wali
+                        </label>
+                        <input
+                          type="text"
+                          value={form.namaWali}
+                          onChange={(e) => setForm({ ...form, namaWali: e.target.value })}
+                          placeholder="Boleh diisi menyusul"
+                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          No. WA Wali
+                        </label>
+                        <input
+                          type="text"
+                          value={form.kontakWali}
+                          onChange={(e) => setForm({ ...form, kontakWali: e.target.value })}
+                          placeholder="08xxxxxxxxxx"
+                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Nama Wali (Arab — Opsional)
+                        </label>
+                        <input
+                          type="text"
+                          dir="rtl"
+                          lang="ar"
+                          maxLength={FIELD_LIMITS.ARAB_NAMA_MAX}
+                          value={form.namaWaliArab}
+                          onChange={(e) => setForm({ ...form, namaWaliArab: e.target.value })}
+                          placeholder="السيد عبد الله"
+                          className="w-full px-3 py-2 text-sm font-arabic border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Asrama / Kamar
+                        </label>
+                        <input
+                          type="text"
+                          value={form.asrama}
+                          onChange={(e) => setForm({ ...form, asrama: e.target.value })}
+                          placeholder={JENJANG_RUBRICS[form.jenjang].defaultAsrama}
+                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                        />
+                      </div>
+                    </div>
+
+                    {!editingSantri && (
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Tanggal Masuk (untuk format NISN otomatis)
+                        </label>
+                        <input
+                          type="date"
+                          value={nisnDate}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setNisnDate(val);
+                            if (!manualNisnMode && val) {
+                              setForm({
+                                ...form,
+                                nis: generateNextNisnPPMT(
+                                  santriList.map((s) => s.nis),
+                                  PONDOK_CODE,
+                                  val
+                                ),
+                              });
+                            }
+                          }}
+                          className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg"
+                        />
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Target Hafalan (Juz)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={30}
+                          step={0.5}
+                          value={form.targetHafalanJuz}
+                          onChange={(e) =>
+                            setForm({ ...form, targetHafalanJuz: Number(e.target.value) })
+                          }
+                          className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Capaian Saat Ini (Juz)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={30}
+                          step={0.5}
+                          value={form.capaianHafalanJuz}
+                          onChange={(e) =>
+                            setForm({ ...form, capaianHafalanJuz: Number(e.target.value) })
+                          }
+                          className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Nama Lengkap Santri (Latin)
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={form.namaLengkap}
-                    onChange={(e) => setForm({ ...form, namaLengkap: e.target.value })}
-                    placeholder="Nama lengkap sesuai akta"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Nama Santri (Arab — Opsional)
-                  </label>
-                  <input
-                    type="text"
-                    dir="rtl"
-                    lang="ar"
-                    maxLength={FIELD_LIMITS.ARAB_NAMA_MAX}
-                    value={form.namaArab}
-                    onChange={(e) => setForm({ ...form, namaArab: e.target.value })}
-                    placeholder="أحمد زيدان"
-                    className="w-full px-3 py-2 text-sm font-arabic border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <label className="block text-xs font-medium text-slate-700">
-                      Kelas / Marhalah / Jilid ({form.jenjang})
-                    </label>
+              {/* Sticky Footer */}
+              <div className="px-5 py-3.5 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3 shrink-0">
+                {saving ? (
+                  <IslamicLoadingState variant="inline" label="Menyimpan data santri..." />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setIsModalOpen(false)}
+                    className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                )}
+                <div className="flex items-center gap-2">
+                  {formStage === 1 && (
                     <button
                       type="button"
-                      onClick={() => setManualKelasMode((v) => !v)}
-                      className="text-[11px] font-medium text-teal-700 hover:text-teal-800"
+                      onClick={() => setFormStage(2)}
+                      className="inline-flex items-center gap-1 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
                     >
-                      {manualKelasMode ? 'Pilih dari Daftar' : 'Tulis Manual'}
+                      Data Pelengkap
+                      <ArrowRight className="w-3.5 h-3.5" />
                     </button>
-                  </div>
-                  {manualKelasMode ? (
-                    <input
-                      type="text"
-                      required
-                      value={form.kelasMarhalah}
-                      onChange={(e) => setForm({ ...form, kelasMarhalah: e.target.value })}
-                      placeholder={`Nama kelas / jilid ${form.jenjang}...`}
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-                    />
-                  ) : (
-                    <select
-                      required
-                      value={form.kelasMarhalah}
-                      onChange={(e) => setForm({ ...form, kelasMarhalah: e.target.value })}
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-                    >
-                      {formKelasOptions.map((kelasOpt) => (
-                        <option key={kelasOpt} value={kelasOpt}>
-                          {kelasOpt}
-                        </option>
-                      ))}
-                    </select>
                   )}
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Asrama / Kelompok
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={form.asrama}
-                    onChange={(e) => setForm({ ...form, asrama: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Nama Wali Santri
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={form.namaWali}
-                    onChange={(e) => setForm({ ...form, namaWali: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Nama Wali (Arab — Opsional)
-                  </label>
-                  <input
-                    type="text"
-                    dir="rtl"
-                    lang="ar"
-                    maxLength={FIELD_LIMITS.ARAB_NAMA_MAX}
-                    value={form.namaWaliArab}
-                    onChange={(e) => setForm({ ...form, namaWaliArab: e.target.value })}
-                    placeholder="السيد عبد الله"
-                    className="w-full px-3 py-2 text-sm font-arabic border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Kontak Wali (WhatsApp / Telp)
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={form.kontakWali}
-                    onChange={(e) => setForm({ ...form, kontakWali: e.target.value })}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Status Santri
-                  </label>
-                  <select
-                    value={form.status}
-                    onChange={(e) =>
-                      setForm({ ...form, status: e.target.value as StatusSantri })
-                    }
-                    className={`w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 ${
-                      form.status === 'Dikeluarkan'
-                        ? 'border-red-300 text-red-700 font-semibold focus:ring-red-600/20 focus:border-red-600'
-                        : 'border-slate-200 focus:ring-teal-700/20 focus:border-teal-700'
-                    }`}
+                  <button
+                    type="submit"
+                    disabled={saving || Boolean(daftarMerahMatch)}
+                    className="px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-60 rounded-lg cursor-pointer"
                   >
-                    <option value="Menetap">Menetap (Mukim)</option>
-                    <option value="Kalong">Kalong (Pulang Pergi)</option>
-                    <option value="Alumni">Alumni</option>
-                    <option value="Dikeluarkan">Dikeluarkan (Daftar Merah)</option>
-                    {(form.status === 'Aktif' || form.status === 'Izin Pulang') && (
-                      <option value={form.status}>{form.status} (Data Lama)</option>
-                    )}
-                  </select>
+                    {saving ? 'Menyimpan...' : 'Simpan Data'}
+                  </button>
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Target Hafalan (Juz)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={30}
-                    step={0.5}
-                    value={form.targetHafalanJuz}
-                    onChange={(e) =>
-                      setForm({ ...form, targetHafalanJuz: Number(e.target.value) })
-                    }
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Capaian Saat Ini (Juz)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={30}
-                    step={0.5}
-                    value={form.capaianHafalanJuz}
-                    onChange={(e) =>
-                      setForm({ ...form, capaianHafalanJuz: Number(e.target.value) })
-                    }
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg"
-                  />
-                </div>
-              </div>
-
-              {form.status === 'Dikeluarkan' && (
-                <div className="bg-red-50 border border-red-200 rounded-xl p-4 space-y-3">
-                  <div className="flex items-start gap-2.5 text-xs text-red-900">
-                    <ShieldAlert className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
-                    <p className="leading-relaxed">
-                      <strong>Otomatis Masuk Daftar Merah:</strong> Santri dengan status Dikeluarkan akan ditandai sebagai daftar merah dan tidak dapat diterima kembali masuk ke pondok.
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-red-900 mb-1">
-                        Tanggal Dikeluarkan
-                      </label>
-                      <input
-                        type="date"
-                        value={form.tanggalDikeluarkan}
-                        onChange={(e) =>
-                          setForm({ ...form, tanggalDikeluarkan: e.target.value })
-                        }
-                        className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white border border-red-200 rounded-lg"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-medium text-red-900 mb-1">
-                        Alasan / Catatan Pelanggaran (Opsional)
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={FIELD_LIMITS.ALASAN_KELUAR_MAX}
-                        value={form.alasanDikeluarkan}
-                        onChange={(e) =>
-                          setForm({ ...form, alasanDikeluarkan: e.target.value })
-                        }
-                        placeholder="Catatan keputusan pengasuh / pelanggaran berat..."
-                        className="w-full px-3 py-2 text-xs bg-white border border-red-200 rounded-lg"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving || Boolean(daftarMerahMatch)}
-                  className={`px-4 py-2 text-sm font-medium text-white disabled:opacity-60 rounded-lg ${
-                    form.status === 'Dikeluarkan'
-                      ? 'bg-red-700 hover:bg-red-800'
-                      : 'bg-teal-700 hover:bg-teal-800'
-                  }`}
-                >
-                  {saving ? 'Menyimpan...' : 'Simpan Data'}
-                </button>
               </div>
             </form>
           </div>
@@ -1476,36 +1772,40 @@ export const SantriView: React.FC<SantriViewProps> = ({
 
       {/* Kelola Kelas per Jenjang Modal */}
       {isKelasModalOpen && isAdmin && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-slate-950/35 flex items-center justify-center p-3 sm:p-4"
+        >
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg overflow-hidden">
-            <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <div>
                 <h2 className="text-base font-semibold text-slate-900">
-                  Kelola Jenis Kelas per Jenjang
+                  Kelola Kelas per Jenjang
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Tambah atau sesuaikan pilihan kelas / marhalah / jilid untuk TPQ, Madin, dan Sekolah
+                  Sesuaikan pilihan kelas / marhalah untuk Madin, TPQ, dan Sekolah.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsKelasModalOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-4 sm:p-6 space-y-4 max-h-[82vh] overflow-y-auto">
+            <div className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
               <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
                 {JENJANG_LIST.map((j) => (
                   <button
                     key={j}
                     type="button"
                     onClick={() => setKelasModalJenjang(j)}
-                    className={`py-1.5 text-xs font-medium rounded-md transition-colors ${
+                    className={`py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
                       kelasModalJenjang === j
-                        ? 'bg-white text-slate-900 shadow-sm'
+                        ? 'bg-white text-slate-900 border border-slate-200'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -1527,13 +1827,13 @@ export const SantriView: React.FC<SantriViewProps> = ({
                 <button
                   type="submit"
                   disabled={savingKelas || !newKelasNama.trim()}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-60 rounded-lg whitespace-nowrap"
+                  className="px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-60 rounded-lg whitespace-nowrap cursor-pointer"
                 >
                   {savingKelas ? '...' : 'Tambah'}
                 </button>
               </form>
 
-              <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-64 overflow-y-auto">
+              <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-60 overflow-y-auto">
                 {getKelasOptionsForJenjang(kelasModalJenjang, kelasPerJenjang).map(
                   (kelasName) => (
                     <div
@@ -1546,7 +1846,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
                         disabled={savingKelas}
                         onClick={() => handleRemoveKelasFromJenjang(kelasName)}
                         aria-label={`Hapus kelas ${kelasName}`}
-                        className="p-1 text-slate-400 hover:text-red-700 rounded"
+                        className="p-1 text-slate-400 hover:text-red-700 rounded cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1560,15 +1860,15 @@ export const SantriView: React.FC<SantriViewProps> = ({
                   type="button"
                   disabled={savingKelas}
                   onClick={handleResetKelasJenjang}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  Reset Default {kelasModalJenjang}
+                  Reset Default
                 </button>
                 <button
                   type="button"
                   onClick={() => setIsKelasModalOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
                 >
                   Tutup
                 </button>
@@ -1578,22 +1878,30 @@ export const SantriView: React.FC<SantriViewProps> = ({
         </div>
       )}
 
-      <BatchUploadModal
-        open={batchUploadOpen}
-        onClose={() => setBatchUploadOpen(false)}
-        spec={SANTRI_TEMPLATE_SPEC}
-        activePondokId={activePondokId}
-        onValidateRows={(rawRows) =>
-          validateSantriBatch({
-            rawRows,
-            existingSantri: santriList,
-            staffList,
-            activePondokId,
-            currentUserUid,
-            currentUserEmail,
-            userJenjangAkses,
-          })
-        }
+      {isAdmin && (
+        <BatchUploadModal
+          open={batchUploadOpen}
+          onClose={() => setBatchUploadOpen(false)}
+          spec={SANTRI_TEMPLATE_SPEC}
+          activePondokId={activePondokId}
+          onValidateRows={(rawRows) =>
+            validateSantriBatch({
+              rawRows,
+              existingSantri: santriList,
+              staffList,
+              activePondokId,
+              currentUserUid,
+              currentUserEmail,
+              userJenjangAkses,
+            })
+          }
+        />
+      )}
+
+      <StatusToast
+        message={toast?.message || null}
+        tone={toast?.tone}
+        onDismiss={() => setToast(null)}
       />
     </div>
   );

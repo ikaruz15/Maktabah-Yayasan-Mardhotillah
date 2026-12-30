@@ -5,6 +5,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   CheckCircle2,
@@ -13,12 +14,15 @@ import {
   HeartHandshake,
   Lock,
   Plus,
+  Save,
   Search,
   Send,
   Trash2,
   X,
 } from 'lucide-react';
 import { BatchUploadModal } from './BatchUploadModal';
+import { IslamicLoadingState } from './IslamicLoadingState';
+import { StatusToast } from './StatusToast';
 import { AKHLAK_TEMPLATE_SPEC, validateAkhlakBatch } from '../lib/batchImport';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
@@ -101,6 +105,10 @@ export const NilaiAkhlakMingguanView: React.FC<NilaiAkhlakMingguanViewProps> = (
   const [busyId, setBusyId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [batchUploadOpen, setBatchUploadOpen] = useState(false);
+  const [inlineScores, setInlineScores] = useState<Record<string, string>>({});
+  const [inlineNotes, setInlineNotes] = useState<Record<string, string>>({});
+  const [savingBatch, setSavingBatch] = useState(false);
+  const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
 
   const isWaliOf = (jenjang: string, kelas: string): boolean => {
     if (!userKelasWali || userKelasWali.length === 0) return false;
@@ -331,6 +339,7 @@ export const NilaiAkhlakMingguanView: React.FC<NilaiAkhlakMingguanViewProps> = (
         });
       }
       setTarget(null);
+      setToast({ message: 'Nilai akhlak tersimpan.', tone: 'success' });
     } catch (error) {
       handleFirestoreError(
         error,
@@ -339,6 +348,109 @@ export const NilaiAkhlakMingguanView: React.FC<NilaiAkhlakMingguanViewProps> = (
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const dirtyInlineCount = useMemo(() => {
+    return Object.keys(inlineScores).length +
+      Object.keys(inlineNotes).filter((k) => !(k in inlineScores)).length;
+  }, [inlineScores, inlineNotes]);
+
+  const handleSaveAllInline = async () => {
+    const rowByDocId = new Map<string, InputTarget>();
+    weeklyRows.forEach((r) => rowByDocId.set(r.docId, r));
+
+    const touchedIds = Array.from(
+      new Set([...Object.keys(inlineScores), ...Object.keys(inlineNotes)])
+    ).filter((id) => {
+      const val = inlineScores[id];
+      if (val !== undefined && val.trim() === '') return false;
+      return rowByDocId.has(id);
+    });
+
+    if (touchedIds.length === 0) return;
+
+    const ops: Array<{
+      id: string;
+      row: InputTarget;
+      score: number;
+      note: string;
+    }> = [];
+
+    for (const id of touchedIds) {
+      const row = rowByDocId.get(id);
+      if (!row) continue;
+      if (!id || id.length > 128) continue;
+      const rawScore = inlineScores[id] ?? (row.existing ? String(row.existing.nilaiAkhlak) : '');
+      if (rawScore.trim() === '') continue;
+      const parsed = Number(rawScore);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+        setToast({
+          message: `Nilai untuk ${row.santri.namaLengkap} harus antara 0–100.`,
+          tone: 'error',
+        });
+        return;
+      }
+      const noteVal =
+        inlineNotes[id] !== undefined ? inlineNotes[id] : row.existing?.catatan || '';
+      ops.push({ id, row, score: Math.round(parsed), note: noteVal.trim().slice(0, 250) });
+    }
+
+    if (ops.length === 0) return;
+
+    setSavingBatch(true);
+    try {
+      const CHUNK = 350;
+      for (let i = 0; i < ops.length; i += CHUNK) {
+        const chunk = ops.slice(i, i + CHUNK);
+        const batch = writeBatch(db);
+        for (const item of chunk) {
+          const ref = doc(db, 'nilaiAkhlakMingguan', item.id);
+          if (item.row.existing) {
+            batch.update(ref, {
+              santriNama: item.row.santri.namaLengkap.slice(0, 120),
+              dirosahNama: item.row.dirosah.nama.slice(0, 120),
+              jenjang: item.row.santri.jenjang || 'Madin',
+              kelasMarhalah: item.row.santri.kelasMarhalah.slice(0, 60),
+              tahunAjaran,
+              semester,
+              nilaiAkhlak: item.score,
+              catatan: item.note,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            batch.set(ref, {
+              santriId: item.row.santri.id,
+              santriNama: item.row.santri.namaLengkap.slice(0, 120),
+              dirosahId: item.row.dirosah.id,
+              dirosahNama: item.row.dirosah.nama.slice(0, 120),
+              jenjang: item.row.santri.jenjang || 'Madin',
+              kelasMarhalah: item.row.santri.kelasMarhalah.slice(0, 60),
+              bulan,
+              mingguKe: Math.round(mingguKe),
+              tahunAjaran,
+              semester,
+              nilaiAkhlak: item.score,
+              catatan: item.note,
+              statusVerifikasi: 'Draf',
+              isLocked: false,
+              pondokId: activePondokId || 'default',
+              createdBy: currentUserUid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+        await batch.commit();
+      }
+      setInlineScores({});
+      setInlineNotes({});
+      setToast({ message: `${ops.length} nilai akhlak berhasil disimpan.`, tone: 'success' });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'nilaiAkhlakMingguan');
+      setToast({ message: 'Sebagian nilai gagal disimpan. Periksa hak akses baris.', tone: 'error' });
+    } finally {
+      setSavingBatch(false);
     }
   };
 
@@ -463,45 +575,38 @@ export const NilaiAkhlakMingguanView: React.FC<NilaiAkhlakMingguanViewProps> = (
         </div>
       </div>
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500 font-medium">Input Bulan Ini</p>
-          <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-            {summaryStats.totalMonth}
-          </p>
-          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-            {formatBulanIndonesia(bulan)}
-          </p>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500 font-medium">Rata-rata Bulanan</p>
-          <p className={`text-2xl font-bold font-mono tabular-nums mt-1 ${scoreTone(summaryStats.avgMonth)}`}>
-            {summaryStats.avgMonth ?? '—'}
-          </p>
-          <p className="text-[11px] text-slate-500 mt-0.5">Skala 0–100</p>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500 font-medium">Rata-rata Semester</p>
-          <p className={`text-2xl font-bold font-mono tabular-nums mt-1 ${scoreTone(summaryStats.avgSemester)}`}>
-            {summaryStats.avgSemester ?? '—'}
-          </p>
-          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-            {semester} {tahunAjaran}
-          </p>
-        </div>
-        <div className="bg-white border border-amber-200 rounded-xl p-4">
-          <p className="text-xs text-amber-800 font-medium">Menunggu Verifikasi Wali</p>
-          <p className="text-2xl font-bold font-mono tabular-nums text-amber-950 mt-1">
-            {summaryStats.pendingVerify}
-          </p>
-          <p className="text-[11px] text-amber-700 mt-0.5">Belum disetujui / dikunci</p>
+      {/* Subtle Inline Summary Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums">
+          <span>
+            Input {formatBulanIndonesia(bulan)}:{' '}
+            <strong className="text-slate-900">{summaryStats.totalMonth}</strong>
+          </span>
+          <span className="text-slate-300">·</span>
+          <span>
+            Rata-rata bulan:{' '}
+            <strong className={scoreTone(summaryStats.avgMonth)}>
+              {summaryStats.avgMonth ?? '—'}
+            </strong>
+          </span>
+          <span className="text-slate-300">·</span>
+          <span>
+            Rata-rata semester:{' '}
+            <strong className={scoreTone(summaryStats.avgSemester)}>
+              {summaryStats.avgSemester ?? '—'}
+            </strong>
+          </span>
+          <span className="text-slate-300">·</span>
+          <span>
+            Menunggu verifikasi:{' '}
+            <strong className="text-amber-800">{summaryStats.pendingVerify}</strong>
+          </span>
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
-        <div className="relative lg:col-span-2">
+      {/* Compact 1-Row Filter Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap lg:flex-nowrap items-center gap-2.5">
+        <div className="relative flex-1 min-w-[200px]">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -600,9 +705,28 @@ export const NilaiAkhlakMingguanView: React.FC<NilaiAkhlakMingguanViewProps> = (
         </div>
       ) : activeTab === 'mingguan' ? (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200 text-xs text-slate-600">
-            Menampilkan <strong className="text-slate-900 tabular-nums">{weeklyRows.length}</strong> baris ·{' '}
-            {formatBulanIndonesia(bulan)} Minggu ke-{mingguKe}
+          <div className="px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs text-slate-600 tabular-nums">
+              <strong className="text-slate-900">{weeklyRows.length}</strong> baris · {formatBulanIndonesia(bulan)} Minggu ke-{mingguKe}
+            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              {savingBatch && (
+                <IslamicLoadingState variant="inline" label="Menyimpan..." />
+              )}
+              <button
+                type="button"
+                disabled={savingBatch || dirtyInlineCount === 0}
+                onClick={handleSaveAllInline}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-45 rounded-lg cursor-pointer whitespace-nowrap"
+            >
+              <Save className="w-3.5 h-3.5" />
+              {savingBatch
+                ? 'Menyimpan...'
+                : dirtyInlineCount > 0
+                  ? `Simpan Semua (${dirtyInlineCount})`
+                  : 'Simpan Semua'}
+              </button>
+            </div>
           </div>
           {weeklyRows.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500">
@@ -615,7 +739,7 @@ export const NilaiAkhlakMingguanView: React.FC<NilaiAkhlakMingguanViewProps> = (
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
                     <th className="py-2.5 px-5">Santri</th>
                     <th className="py-2.5 px-4">Dirosah</th>
-                    <th className="py-2.5 px-4 text-center">Nilai</th>
+                    <th className="py-2.5 px-4 text-center w-28">Nilai (0–100)</th>
                     <th className="py-2.5 px-4">Status Verifikasi</th>
                     <th className="py-2.5 px-5 text-right">Aksi</th>
                   </tr>
@@ -629,8 +753,8 @@ export const NilaiAkhlakMingguanView: React.FC<NilaiAkhlakMingguanViewProps> = (
                     const isBusy = rec ? busyId === rec.id : false;
 
                     return (
-                      <tr key={row.docId} className="hover:bg-slate-50/80">
-                        <td className="py-3 px-5">
+                      <tr key={row.docId} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-5">
                           <div className="font-medium text-slate-900">{row.santri.namaLengkap}</div>
                           <div className="text-xs text-slate-500 flex items-center gap-2">
                             <span>{row.santri.kelasMarhalah}</span>
@@ -641,7 +765,7 @@ export const NilaiAkhlakMingguanView: React.FC<NilaiAkhlakMingguanViewProps> = (
                             )}
                           </div>
                         </td>
-                        <td className="py-3 px-4">
+                        <td className="py-2.5 px-4">
                           <div className="text-slate-800">{row.dirosah.nama}</div>
                           {row.dirosah.namaArab && (
                             <div dir="rtl" lang="ar" className="font-arabic text-xs text-slate-500 text-right max-w-[180px]">
@@ -649,12 +773,37 @@ export const NilaiAkhlakMingguanView: React.FC<NilaiAkhlakMingguanViewProps> = (
                             </div>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-center">
-                          <span className={`font-mono font-bold tabular-nums ${scoreTone(rec ? rec.nilaiAkhlak : null)}`}>
-                            {rec ? rec.nilaiAkhlak : '—'}
-                          </span>
+                        <td className="py-2.5 px-4 text-center">
+                          {canEdit ? (
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step={1}
+                              aria-label={`Nilai akhlak ${row.santri.namaLengkap}`}
+                              value={
+                                inlineScores[row.docId] !== undefined
+                                  ? inlineScores[row.docId]
+                                  : rec
+                                    ? String(rec.nilaiAkhlak)
+                                    : ''
+                              }
+                              onChange={(e) =>
+                                setInlineScores((prev) => ({
+                                  ...prev,
+                                  [row.docId]: e.target.value,
+                                }))
+                              }
+                              placeholder="0–100"
+                              className="w-20 px-2 py-1 text-center text-sm font-mono tabular-nums border border-slate-200 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                            />
+                          ) : (
+                            <span className={`font-mono font-semibold tabular-nums ${scoreTone(rec ? rec.nilaiAkhlak : null)}`}>
+                              {rec ? rec.nilaiAkhlak : '—'}
+                            </span>
+                          )}
                         </td>
-                        <td className="py-3 px-4">
+                        <td className="py-2.5 px-4">
                           {!rec ? (
                             <span className="text-xs text-slate-400">Belum diisi</span>
                           ) : (
@@ -964,6 +1113,11 @@ export const NilaiAkhlakMingguanView: React.FC<NilaiAkhlakMingguanViewProps> = (
           }
         />
       )}
+      <StatusToast
+        message={toast?.message || null}
+        tone={toast?.tone}
+        onDismiss={() => setToast(null)}
+      />
     </div>
   );
 };

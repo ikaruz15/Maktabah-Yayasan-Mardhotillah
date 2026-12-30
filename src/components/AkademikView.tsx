@@ -1316,60 +1316,40 @@ export const AkademikView: React.FC<AkademikViewProps> = ({
         </form>
       )}
 
-      {/* Averages Summary Bar */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4">
-          <span className="text-xs text-slate-500 block truncate">Total Laporan</span>
-          <span className="text-xl font-bold text-slate-900 tabular-nums mt-1 block">
-            {filteredLaporan.length}
-          </span>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4">
-          <span className="text-xs text-slate-500 block truncate">
-            {headerRubric ? headerRubric.nilai1Label : 'Tahfidz / Bacaan'}
-          </span>
-          <span
-            className={`text-xl font-bold font-mono tabular-nums mt-1 block ${
-              filteredLaporan.length > 0 && averages.n1 < kkmNilai
-                ? 'text-red-700'
-                : 'text-slate-900'
-            }`}
-          >
+      {/* Subtle Inline KKM & Averages Summary Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 tabular-nums">
+        <span>
+          Total: <strong className="text-slate-900">{filteredLaporan.length}</strong> laporan
+        </span>
+        <span className="text-slate-300">·</span>
+        <span>
+          KKM: <strong className="text-slate-900">{kkmNilai}</strong>
+        </span>
+        <span className="text-slate-300">·</span>
+        <span>
+          {headerRubric ? headerRubric.nilai1Label : 'Tahfidz'}:{' '}
+          <strong className={filteredLaporan.length > 0 && averages.n1 < kkmNilai ? 'text-red-700' : 'text-slate-900'}>
             {averages.n1}
-          </span>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4">
-          <span className="text-xs text-slate-500 block truncate">
-            {headerRubric ? headerRubric.nilai2Label : 'Diniyah / Praktik'}
-          </span>
-          <span
-            className={`text-xl font-bold font-mono tabular-nums mt-1 block ${
-              filteredLaporan.length > 0 && averages.n2 < kkmNilai
-                ? 'text-red-700'
-                : 'text-slate-900'
-            }`}
-          >
+          </strong>
+        </span>
+        <span className="text-slate-300">·</span>
+        <span>
+          {headerRubric ? headerRubric.nilai2Label : 'Diniyah'}:{' '}
+          <strong className={filteredLaporan.length > 0 && averages.n2 < kkmNilai ? 'text-red-700' : 'text-slate-900'}>
             {averages.n2}
-          </span>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4">
-          <span className="text-xs text-slate-500 block truncate">
-            {headerRubric ? headerRubric.nilai3Label : 'Adab & Disiplin'}
-          </span>
-          <span
-            className={`text-xl font-bold font-mono tabular-nums mt-1 block ${
-              filteredLaporan.length > 0 && averages.n3 < kkmNilai
-                ? 'text-red-700'
-                : 'text-slate-900'
-            }`}
-          >
+          </strong>
+        </span>
+        <span className="text-slate-300">·</span>
+        <span>
+          {headerRubric ? headerRubric.nilai3Label : 'Adab'}:{' '}
+          <strong className={filteredLaporan.length > 0 && averages.n3 < kkmNilai ? 'text-red-700' : 'text-slate-900'}>
             {averages.n3}
-          </span>
-        </div>
+          </strong>
+        </span>
       </div>
 
       {/* Filters */}
-      <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 space-y-3">
+      <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-2.5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4">
           <div className="relative flex-1 w-full lg:max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
