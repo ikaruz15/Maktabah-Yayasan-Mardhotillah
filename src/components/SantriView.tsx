@@ -41,6 +41,7 @@ import {
   JENJANG_RUBRICS,
 } from '../lib/jenjangConfig';
 import {
+  formatLamaMondok,
   formatMutationNote,
   getSantriCategory,
   getSantriNisPesantren,
@@ -98,6 +99,7 @@ interface SantriFormState {
   namaWaliArab: string;
   kontakWali: string;
   status: StatusSantri;
+  tanggalMasuk: string;
   targetHafalanJuz: number;
   capaianHafalanJuz: number;
 }
@@ -140,6 +142,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
       namaWaliArab: '',
       kontakWali: '',
       status: 'Menetap',
+      tanggalMasuk: '',
       targetHafalanJuz: defaultJenjang === 'TPQ' ? 2 : 5,
       capaianHafalanJuz: 0,
     };
@@ -293,6 +296,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
       ...buildDefaultForm(),
       nisPesantren: autoNisn,
       nisSekolahFormal: '',
+      tanggalMasuk: todayIso,
     });
     setFormError(null);
     setIsModalOpen(true);
@@ -315,6 +319,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
       namaWaliArab: santri.namaWaliArab || '',
       kontakWali: isSentinelKontak(santri.kontakWali) ? '' : santri.kontakWali,
       status: santri.status,
+      tanggalMasuk: santri.tanggalMasuk || '',
       targetHafalanJuz: santri.targetHafalanJuz,
       capaianHafalanJuz: santri.capaianHafalanJuz,
     });
@@ -455,6 +460,13 @@ export const SantriView: React.FC<SantriViewProps> = ({
       currentUserEmail
     );
 
+    const tanggalMasuk = form.tanggalMasuk.trim();
+    if (tanggalMasuk && !/^\d{4}-\d{2}-\d{2}$/.test(tanggalMasuk)) {
+      setFormStage(1);
+      setFormError('Format Tanggal Masuk tidak valid.');
+      return;
+    }
+
     const targetJuz = Math.min(30, Math.max(0, Number(form.targetHafalanJuz) || 0));
     const capaianJuz = Math.min(30, Math.max(0, Number(form.capaianHafalanJuz) || 0));
 
@@ -464,6 +476,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
         await updateDoc(doc(db, 'santri', editingSantri.id), {
           ...(isAdmin ? { nisPesantren } : {}),
           nisSekolahFormal,
+          tanggalMasuk,
           namaLengkap: namaLengkap.slice(0, FIELD_LIMITS.NAMA_MAX),
           namaArab: form.namaArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
           jenisKelamin: form.jenisKelamin,
@@ -486,6 +499,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
           nis: nisPesantren,
           nisPesantren,
           nisSekolahFormal,
+          tanggalMasuk,
           namaLengkap: namaLengkap.slice(0, FIELD_LIMITS.NAMA_MAX),
           namaArab: form.namaArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
           jenisKelamin: form.jenisKelamin,
@@ -605,6 +619,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
         'Nama Wali',
         'Kontak Wali',
         'Status',
+        'Tanggal Masuk',
         'Capaian Hafalan (Juz)',
         'Target Hafalan (Juz)',
       ],
@@ -619,6 +634,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
         isSentinelWali(s.namaWali) ? '' : s.namaWali,
         isSentinelKontak(s.kontakWali) ? '' : s.kontakWali,
         SANTRI_CATEGORY_META[getSantriCategory(s)].label,
+        s.tanggalMasuk || '',
         s.capaianHafalanJuz,
         s.targetHafalanJuz,
       ])
@@ -1052,6 +1068,23 @@ export const SantriView: React.FC<SantriViewProps> = ({
                       <dt className="text-xs text-slate-500">Jenjang / Kelas</dt>
                       <dd className="font-medium text-slate-900 mt-0.5">
                         {selectedSantri.jenjang || 'Madin'} / {selectedSantri.kelasMarhalah}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-slate-500">Tanggal Masuk / Bergabung</dt>
+                      <dd className="font-medium text-slate-900 mt-0.5">
+                        {selectedSantri.tanggalMasuk ? (
+                          <>
+                            <span>{formatTanggalIndonesia(selectedSantri.tanggalMasuk)}</span>
+                            {formatLamaMondok(selectedSantri.tanggalMasuk, selectedSantri.tanggalDikeluarkan) && (
+                              <span className="block text-[11px] font-normal text-slate-500">
+                                Lama mondok: {formatLamaMondok(selectedSantri.tanggalMasuk, selectedSantri.tanggalDikeluarkan)}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span className="text-slate-400 font-normal">-</span>
+                        )}
                       </dd>
                     </div>
                     <div>
@@ -1608,18 +1641,33 @@ export const SantriView: React.FC<SantriViewProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-medium text-slate-700 mb-1">
-                          Putra / Putri
+                          Tanggal Masuk / Bergabung
                         </label>
-                        <select
-                          value={form.jenisKelamin}
-                          onChange={(e) =>
-                            setForm({ ...form, jenisKelamin: e.target.value as JenisKelamin })
-                          }
-                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-                        >
-                          <option value="Putra">Putra</option>
-                          <option value="Putri">Putri</option>
-                        </select>
+                        <input
+                          type="date"
+                          value={form.tanggalMasuk}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setNisnDate(val || getTodayISO());
+                            if (!editingSantri && !manualNisnMode && val) {
+                              setForm({
+                                ...form,
+                                tanggalMasuk: val,
+                                nisPesantren: generateNextNisnPPMT(
+                                  santriList.map((s) => getSantriNisPesantren(s)),
+                                  PONDOK_CODE,
+                                  val
+                                ),
+                              });
+                            } else {
+                              setForm({ ...form, tanggalMasuk: val });
+                            }
+                          }}
+                          className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                        />
+                        <p className="text-[11px] text-slate-500 mt-1">
+                          Sesuai tanggal aktual mulai mondok (bebas pilih tanggal lampau).
+                        </p>
                       </div>
 
                       {!editingSantri ? (
@@ -1651,6 +1699,22 @@ export const SantriView: React.FC<SantriViewProps> = ({
                           </div>
                         </div>
                       )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Putra / Putri
+                      </label>
+                      <select
+                        value={form.jenisKelamin}
+                        onChange={(e) =>
+                          setForm({ ...form, jenisKelamin: e.target.value as JenisKelamin })
+                        }
+                        className="w-full sm:w-1/2 px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                      >
+                        <option value="Putra">Putra</option>
+                        <option value="Putri">Putri</option>
+                      </select>
                     </div>
                   </div>
                 ) : (
@@ -1731,32 +1795,6 @@ export const SantriView: React.FC<SantriViewProps> = ({
                       </p>
                     </div>
 
-                    {!editingSantri && (
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">
-                          Tanggal Masuk (untuk format NIS Pesantren otomatis)
-                        </label>
-                        <input
-                          type="date"
-                          value={nisnDate}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setNisnDate(val);
-                            if (!manualNisnMode && val) {
-                              setForm({
-                                ...form,
-                                nisPesantren: generateNextNisnPPMT(
-                                  santriList.map((s) => getSantriNisPesantren(s)),
-                                  PONDOK_CODE,
-                                  val
-                                ),
-                              });
-                            }
-                          }}
-                          className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg"
-                        />
-                      </div>
-                    )}
 
                     <div className="grid grid-cols-2 gap-4">
                       <div>

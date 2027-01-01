@@ -380,6 +380,16 @@ export const TranskripView: React.FC<TranskripViewProps> = ({
                 {onlyVerified ? ' (Terverifikasi)' : ' (Semua Status)'}
               </span>
             </div>
+            {activeSantri.tanggalMasuk && (
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">
+                  {isArabMode ? 'تَارِيْخُ الاِلْتِحَاقِ' : 'Tanggal Masuk'}
+                </span>
+                <span className="font-medium text-slate-900">
+                  {formatTanggalIndonesia(activeSantri.tanggalMasuk)}
+                </span>
+              </div>
+            )}
           </section>
 
           {/* Transcript Table */}

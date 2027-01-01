@@ -290,6 +290,7 @@ export interface Santri {
   daftarMerah?: boolean;
   alasanDikeluarkan?: string;
   tanggalDikeluarkan?: string;
+  tanggalMasuk?: string;
   targetHafalanJuz: number;
   capaianHafalanJuz: number;
   pondokId?: string;

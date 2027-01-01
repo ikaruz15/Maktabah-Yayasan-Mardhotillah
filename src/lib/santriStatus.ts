@@ -155,3 +155,33 @@ export function matchesSantriDualNis(
   );
 }
 
+/**
+ * Formats duration between `tanggalMasuk` (YYYY-MM-DD) and today (or optional end date)
+ * in a concise Indonesian label (e.g. "2 thn 4 bln", "5 bln", "< 1 bln").
+ */
+export function formatLamaMondok(tanggalMasuk?: string, endDateIso?: string): string {
+  if (!tanggalMasuk || !/^\d{4}-\d{2}-\d{2}$/.test(tanggalMasuk)) return '';
+  const start = new Date(`${tanggalMasuk}T00:00:00`);
+  const end =
+    endDateIso && /^\d{4}-\d{2}-\d{2}$/.test(endDateIso)
+      ? new Date(`${endDateIso}T00:00:00`)
+      : new Date();
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
+    return '';
+  }
+
+  let months =
+    (end.getFullYear() - start.getFullYear()) * 12 +
+    (end.getMonth() - start.getMonth());
+  if (end.getDate() < start.getDate()) {
+    months -= 1;
+  }
+  if (months < 1) return '< 1 bln';
+  const years = Math.floor(months / 12);
+  const remMonths = months % 12;
+  if (years > 0 && remMonths > 0) return `${years} thn ${remMonths} bln`;
+  if (years > 0) return `${years} thn`;
+  return `${remMonths} bln`;
+}
+
+

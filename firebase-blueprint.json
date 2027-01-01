@@ -156,6 +156,11 @@
           "type": "string",
           "maxLength": 10
         },
+        "tanggalMasuk": {
+          "type": "string",
+          "maxLength": 10,
+          "description": "Actual date the student joined the pondok (YYYY-MM-DD, backdatable, independent of createdAt)."
+        },
         "targetHafalanJuz": {
           "type": "number"
         },

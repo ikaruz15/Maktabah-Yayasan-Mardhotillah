@@ -423,6 +423,14 @@ export const RaportPrintView: React.FC<RaportPrintViewProps> = ({
               {activeSantri.capaianHafalanJuz} / {activeSantri.targetHafalanJuz} Juz · KKM {kkmNilai}
             </span>
           </div>
+          {activeSantri.tanggalMasuk && (
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Tanggal Masuk</span>
+              <span className="font-medium text-slate-800 text-right">
+                {formatTanggalIndonesia(activeSantri.tanggalMasuk)}
+              </span>
+            </div>
+          )}
         </section>
       );
     }

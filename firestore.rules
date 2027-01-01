@@ -271,7 +271,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'nis', 'nisPesantren', 'nisSekolahFormal', 'namaLengkap', 'namaArab', 'jenisKelamin', 'jenjang', 'kelasMarhalah', 'asrama',
           'namaWali', 'namaWaliArab', 'kontakWali', 'status', 'daftarMerah', 'alasanDikeluarkan',
-          'tanggalDikeluarkan', 'targetHafalanJuz', 'capaianHafalanJuz', 'pondokId',
+          'tanggalDikeluarkan', 'tanggalMasuk', 'targetHafalanJuz', 'capaianHafalanJuz', 'pondokId',
           'sharedWithEmails', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.nis is string && data.nis.size() >= 2 && data.nis.size() <= 32 && data.nis.matches('^[a-zA-Z0-9_\\-]+$') &&
@@ -290,6 +290,7 @@ service cloud.firestore {
         (!('daftarMerah' in data) || data.daftarMerah is bool) &&
         (!('alasanDikeluarkan' in data) || (data.alasanDikeluarkan is string && data.alasanDikeluarkan.size() <= 300)) &&
         (!('tanggalDikeluarkan' in data) || data.tanggalDikeluarkan == '' || isValidDateStr(data.tanggalDikeluarkan)) &&
+        (!('tanggalMasuk' in data) || data.tanggalMasuk == '' || isValidDateStr(data.tanggalMasuk)) &&
         isValidJuz(data.targetHafalanJuz) &&
         isValidJuz(data.capaianHafalanJuz) &&
         isValidOptionalPondokId(data) &&
@@ -973,7 +974,7 @@ service cloud.firestore {
         staffCanAccessJenjang(incoming().jenjang) && (
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'nisSekolahFormal', 'namaLengkap', 'namaArab', 'jenjang', 'kelasMarhalah', 'asrama', 'namaWali', 'namaWaliArab', 'kontakWali',
+            'nisSekolahFormal', 'tanggalMasuk', 'namaLengkap', 'namaArab', 'jenjang', 'kelasMarhalah', 'asrama', 'namaWali', 'namaWaliArab', 'kontakWali',
             'status', 'daftarMerah', 'alasanDikeluarkan', 'tanggalDikeluarkan',
             'targetHafalanJuz', 'capaianHafalanJuz', 'sharedWithEmails', 'updatedAt'
           ])
