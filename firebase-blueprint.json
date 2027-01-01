@@ -161,6 +161,25 @@
           "maxLength": 10,
           "description": "Actual date the student joined the pondok (YYYY-MM-DD, backdatable, independent of createdAt)."
         },
+        "nisOverride": {
+          "type": "boolean",
+          "description": "True if nisPesantren was manually overridden by a Developer account."
+        },
+        "nisOverrideReason": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Audit reason recorded when Developer manually overrides nisPesantren."
+        },
+        "nisOverrideBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the Developer who performed the manual NIS override."
+        },
+        "nisOverrideAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp of the manual NIS override."
+        },
         "targetHafalanJuz": {
           "type": "number"
         },

@@ -291,6 +291,10 @@ export interface Santri {
   alasanDikeluarkan?: string;
   tanggalDikeluarkan?: string;
   tanggalMasuk?: string;
+  nisOverride?: boolean;
+  nisOverrideReason?: string;
+  nisOverrideBy?: string;
+  nisOverrideAt?: Timestamp;
   targetHafalanJuz: number;
   capaianHafalanJuz: number;
   pondokId?: string;

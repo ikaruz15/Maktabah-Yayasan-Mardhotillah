@@ -1406,6 +1406,7 @@ function MainWorkspace() {
                   currentUserEmail={user.email || ''}
                   activePondokId={activePondokId}
                   isAdmin={isAdmin}
+                  isSuperAdmin={isSuperAdmin}
                   userJenjangAkses={userJenjangAkses}
                   onAddLaporanForSantri={(id) => handleQuickAddLaporan(id)}
                 />

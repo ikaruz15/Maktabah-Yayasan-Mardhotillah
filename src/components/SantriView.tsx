@@ -1,10 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import {
+  collection,
   deleteDoc,
   doc,
+  getDocs,
+  query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import {
   AlertTriangle,
@@ -13,7 +18,9 @@ import {
   Edit3,
   FileSpreadsheet,
   Layers,
+  Lock,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   ShieldAlert,
@@ -30,7 +37,9 @@ import {
   downloadCSV,
   formatTanggalIndonesia,
   generateNextNisnPPMT,
+  getNextNisSequence,
   getTodayISO,
+  parseNisPesantrenPPMT,
   sanitizeIdSegment,
 } from '../lib/format';
 import {
@@ -82,6 +91,7 @@ interface SantriViewProps {
   currentUserEmail: string;
   activePondokId?: string;
   isAdmin: boolean;
+  isSuperAdmin?: boolean;
   userJenjangAkses: JenjangAkses;
   onAddLaporanForSantri: (santriId: string) => void;
 }
@@ -119,6 +129,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
   currentUserEmail,
   activePondokId = 'default',
   isAdmin,
+  isSuperAdmin = false,
   userJenjangAkses,
   onAddLaporanForSantri,
 }) => {
@@ -161,7 +172,10 @@ export const SantriView: React.FC<SantriViewProps> = ({
   const [editingSantri, setEditingSantri] = useState<Santri | null>(null);
   const [form, setForm] = useState<SantriFormState>(buildDefaultForm);
   const [nisnDate, setNisnDate] = useState<string>(getTodayISO());
-  const [manualNisnMode, setManualNisnMode] = useState(false);
+  const [devOverrideEnabled, setDevOverrideEnabled] = useState(false);
+  const [devOverrideReason, setDevOverrideReason] = useState('');
+  const [devOverrideConfirmed, setDevOverrideConfirmed] = useState(false);
+  const [txDuplicateNis, setTxDuplicateNis] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -192,6 +206,21 @@ export const SantriView: React.FC<SantriViewProps> = ({
     () => (selectedSantriId ? santriList.find((s) => s.id === selectedSantriId) || null : null),
     [selectedSantriId, santriList]
   );
+
+  const normalizedActivePondokId = activePondokId || 'default';
+
+  const tenantSantriList = useMemo(() => {
+    return santriList.filter(
+      (s) => (s.pondokId || 'default') === normalizedActivePondokId
+    );
+  }, [santriList, normalizedActivePondokId]);
+
+  const nextAutoNisSeq = useMemo(() => {
+    return getNextNisSequence(
+      tenantSantriList.map((s) => getSantriNisPesantren(s)),
+      PONDOK_CODE
+    );
+  }, [tenantSantriList]);
 
   const scopedSantri = useMemo(() => {
     if (userJenjangAkses === 'Semua') return santriList;
@@ -270,6 +299,29 @@ export const SantriView: React.FC<SantriViewProps> = ({
     );
   }, [editingSantri, form.namaLengkap, form.kontakWali, form.nisPesantren, form.nisSekolahFormal, santriList]);
 
+  // Tenant-scoped duplicate NIS Pesantren detection
+  const duplicateNisMatch = useMemo(() => {
+    const cleanNis = form.nisPesantren.trim().toUpperCase();
+    if (!cleanNis || cleanNis.length < 2) return null;
+    if (editingSantri && !(isSuperAdmin && devOverrideEnabled)) return null;
+    return (
+      tenantSantriList.find((s) => {
+        if (editingSantri && s.id === editingSantri.id) return false;
+        const existingPrimary = (s.nis || '').trim().toUpperCase();
+        const existingPesantren = getSantriNisPesantren(s).trim().toUpperCase();
+        return existingPrimary === cleanNis || existingPesantren === cleanNis;
+      }) || null
+    );
+  }, [tenantSantriList, form.nisPesantren, editingSantri, isSuperAdmin, devOverrideEnabled]);
+
+  const isNisRedState = Boolean(
+    duplicateNisMatch || (txDuplicateNis && txDuplicateNis === form.nisPesantren.trim().toUpperCase())
+  );
+
+  const parsedNisPreview = useMemo(() => {
+    return parseNisPesantrenPPMT(form.nisPesantren, PONDOK_CODE);
+  }, [form.nisPesantren]);
+
   const formKelasOptions = useMemo(() => {
     const list = getKelasOptionsForJenjang(form.jenjang, kelasPerJenjang);
     if (
@@ -281,16 +333,22 @@ export const SantriView: React.FC<SantriViewProps> = ({
     return list;
   }, [form.jenjang, form.kelasMarhalah, kelasPerJenjang]);
 
+  const computeAutoNisForDate = (isoDate: string) =>
+    generateNextNisnPPMT(
+      tenantSantriList.map((s) => getSantriNisPesantren(s)),
+      PONDOK_CODE,
+      isoDate || getTodayISO()
+    );
+
   const openCreateModal = () => {
     const todayIso = getTodayISO();
-    const autoNisn = generateNextNisnPPMT(
-      santriList.map((s) => getSantriNisPesantren(s)),
-      PONDOK_CODE,
-      todayIso
-    );
+    const autoNisn = computeAutoNisForDate(todayIso);
     setEditingSantri(null);
     setNisnDate(todayIso);
-    setManualNisnMode(false);
+    setDevOverrideEnabled(false);
+    setDevOverrideReason('');
+    setDevOverrideConfirmed(false);
+    setTxDuplicateNis(null);
     setFormStage(1);
     setForm({
       ...buildDefaultForm(),
@@ -304,7 +362,11 @@ export const SantriView: React.FC<SantriViewProps> = ({
 
   const openEditModal = (santri: Santri) => {
     setEditingSantri(santri);
-    setManualNisnMode(false);
+    setNisnDate(santri.tanggalMasuk || getTodayISO());
+    setDevOverrideEnabled(false);
+    setDevOverrideReason('');
+    setDevOverrideConfirmed(false);
+    setTxDuplicateNis(null);
     setFormStage(1);
     setForm({
       nisPesantren: getSantriNisPesantren(santri),
@@ -399,6 +461,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setTxDuplicateNis(null);
 
     if (!editingSantri && daftarMerahMatch) {
       setFormError(
@@ -407,7 +470,8 @@ export const SantriView: React.FC<SantriViewProps> = ({
       return;
     }
 
-    const nisPesantren = form.nisPesantren.trim().slice(0, FIELD_LIMITS.NIS_MAX);
+    const isUsingDevOverride = Boolean(isSuperAdmin && devOverrideEnabled);
+    const nisPesantren = form.nisPesantren.trim().toUpperCase().slice(0, FIELD_LIMITS.NIS_MAX);
     const nisSekolahFormal = form.nisSekolahFormal
       .trim()
       .slice(0, FIELD_LIMITS.NIS_SEKOLAH_MAX);
@@ -416,9 +480,32 @@ export const SantriView: React.FC<SantriViewProps> = ({
 
     if (!nisPesantren || !FIELD_LIMITS.ID_PATTERN.test(nisPesantren) || nisPesantren.length < 2) {
       setFormStage(1);
-      setFormError('NIS Pesantren wajib diisi (minimal 2 karakter, huruf/angka/-/_).');
+      setFormError('NIS Pesantren wajib valid (minimal 2 karakter, huruf/angka/-/_).');
       return;
     }
+
+    if (duplicateNisMatch) {
+      setFormStage(1);
+      setTxDuplicateNis(nisPesantren);
+      setFormError(
+        `NIS Pesantren ${nisPesantren} sudah terdaftar atas nama "${duplicateNisMatch.namaLengkap}" pada pondokId "${normalizedActivePondokId}". Penyimpanan diblokir untuk mencegah duplikasi.`
+      );
+      return;
+    }
+
+    if (isUsingDevOverride) {
+      if (devOverrideReason.trim().length < 5) {
+        setFormStage(1);
+        setFormError('Alasan Override Manual Developer wajib diisi (minimal 5 karakter).');
+        return;
+      }
+      if (!devOverrideConfirmed) {
+        setFormStage(1);
+        setFormError('Centang konfirmasi Override Manual Developer sebelum menyimpan.');
+        return;
+      }
+    }
+
     if (namaLengkap.length < 2) {
       setFormStage(1);
       setFormError('Nama lengkap santri wajib diisi (minimal 2 karakter).');
@@ -469,12 +556,61 @@ export const SantriView: React.FC<SantriViewProps> = ({
 
     const targetJuz = Math.min(30, Math.max(0, Number(form.targetHafalanJuz) || 0));
     const capaianJuz = Math.min(30, Math.max(0, Number(form.capaianHafalanJuz) || 0));
+    const overrideReasonClean = devOverrideReason.trim().slice(0, 300);
 
     setSaving(true);
     try {
+      // Secondary tenant-scoped server check before committing (covers legacy random-ID docs too)
+      const shouldVerifyUniqueness = !editingSantri || isUsingDevOverride;
+      if (shouldVerifyUniqueness) {
+        try {
+          const santriCol = collection(db, 'santri');
+          const checks =
+            normalizedActivePondokId === 'default'
+              ? [
+                  getDocs(query(santriCol, where('nis', '==', nisPesantren))),
+                  getDocs(query(santriCol, where('nisPesantren', '==', nisPesantren))),
+                ]
+              : [
+                  getDocs(
+                    query(
+                      santriCol,
+                      where('pondokId', '==', normalizedActivePondokId),
+                      where('nis', '==', nisPesantren)
+                    )
+                  ),
+                  getDocs(
+                    query(
+                      santriCol,
+                      where('pondokId', '==', normalizedActivePondokId),
+                      where('nisPesantren', '==', nisPesantren)
+                    )
+                  ),
+                ];
+          const [snapByNis, snapByNisPesantren] = await Promise.all(checks);
+          const allDocs = [...snapByNis.docs, ...snapByNisPesantren.docs];
+          const conflicting = allDocs.find((d) => {
+            if (editingSantri && d.id === editingSantri.id) return false;
+            const data = d.data() as Partial<Santri>;
+            return (data.pondokId || 'default') === normalizedActivePondokId;
+          });
+          if (conflicting) {
+            const conflictingData = conflicting.data() as Partial<Santri>;
+            setFormStage(1);
+            setTxDuplicateNis(nisPesantren);
+            setFormError(
+              `NIS Pesantren ${nisPesantren} sudah terdaftar atas nama "${conflictingData.namaLengkap || conflicting.id}" pada pondokId "${normalizedActivePondokId}". Penyimpanan ditolak otomatis.`
+            );
+            setSaving(false);
+            return;
+          }
+        } catch {
+          // If scoped list query is restricted by role RBAC, rely on deterministic transaction check below.
+        }
+      }
+
       if (editingSantri) {
-        await updateDoc(doc(db, 'santri', editingSantri.id), {
-          ...(isAdmin ? { nisPesantren } : {}),
+        const updatePayload: Record<string, unknown> = {
           nisSekolahFormal,
           tanggalMasuk,
           namaLengkap: namaLengkap.slice(0, FIELD_LIMITS.NAMA_MAX),
@@ -490,12 +626,44 @@ export const SantriView: React.FC<SantriViewProps> = ({
           capaianHafalanJuz: capaianJuz,
           sharedWithEmails: targetEmails,
           updatedAt: serverTimestamp(),
+        };
+
+        // Only send NIS / override fields when Developer explicitly activates override
+        // so non-developer updates never violate firestore.rules isSuperAdmin() guards.
+        if (isUsingDevOverride) {
+          const prevNis = getSantriNisPesantren(editingSantri).trim().toUpperCase();
+          if (nisPesantren !== prevNis || nisPesantren !== (editingSantri.nis || '').trim().toUpperCase()) {
+            updatePayload.nis = nisPesantren;
+            updatePayload.nisPesantren = nisPesantren;
+          }
+          updatePayload.nisOverride = true;
+          updatePayload.nisOverrideReason = overrideReasonClean;
+          updatePayload.nisOverrideBy = currentUserUid;
+          updatePayload.nisOverrideAt = serverTimestamp();
+        }
+
+        await runTransaction(db, async (tx) => {
+          const targetRef = doc(db, 'santri', editingSantri.id);
+          if (isUsingDevOverride) {
+            const detRef = doc(
+              db,
+              'santri',
+              `santri-${sanitizeIdSegment(normalizedActivePondokId)}-${sanitizeIdSegment(nisPesantren)}`
+            );
+            if (detRef.id !== targetRef.id) {
+              const detSnap = await tx.get(detRef);
+              if (detSnap.exists()) {
+                throw new Error('DUPLICATE_NIS');
+              }
+            }
+          }
+          tx.update(targetRef, updatePayload);
         });
         setToast({ message: `Data ${namaLengkap} diperbarui.`, tone: 'success' });
       } else {
-        const docId = `santri-${sanitizeIdSegment(nisPesantren)}-${Date.now().toString().slice(-4)}`;
+        const docId = `santri-${sanitizeIdSegment(normalizedActivePondokId)}-${sanitizeIdSegment(nisPesantren)}`;
         const isDikeluarkan = form.status === 'Dikeluarkan';
-        await setDoc(doc(db, 'santri', docId), {
+        const createPayload: Record<string, unknown> = {
           nis: nisPesantren,
           nisPesantren,
           nisSekolahFormal,
@@ -515,16 +683,40 @@ export const SantriView: React.FC<SantriViewProps> = ({
           tanggalDikeluarkan: '',
           targetHafalanJuz: targetJuz,
           capaianHafalanJuz: capaianJuz,
-          pondokId: activePondokId || 'default',
+          pondokId: normalizedActivePondokId,
           sharedWithEmails: targetEmails,
           createdBy: currentUserUid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
+        };
+
+        if (isUsingDevOverride) {
+          createPayload.nisOverride = true;
+          createPayload.nisOverrideReason = overrideReasonClean;
+          createPayload.nisOverrideBy = currentUserUid;
+          createPayload.nisOverrideAt = serverTimestamp();
+        }
+
+        await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'santri', docId);
+          const snap = await tx.get(ref);
+          if (snap.exists()) {
+            throw new Error('DUPLICATE_NIS');
+          }
+          tx.set(ref, createPayload);
         });
         setToast({ message: `Santri ${namaLengkap} berhasil ditambahkan.`, tone: 'success' });
       }
       setIsModalOpen(false);
     } catch (error) {
+      if (error instanceof Error && error.message === 'DUPLICATE_NIS') {
+        setFormStage(1);
+        setTxDuplicateNis(nisPesantren);
+        setFormError(
+          `NIS Pesantren ${nisPesantren} baru saja terdaftar oleh pengguna lain pada pondokId "${normalizedActivePondokId}". Silakan muat ulang nomor urut otomatis.`
+        );
+        return;
+      }
       handleFirestoreError(
         error,
         editingSantri ? OperationType.UPDATE : OperationType.CREATE,
@@ -1056,6 +1248,20 @@ export const SantriView: React.FC<SantriViewProps> = ({
                       <dt className="text-xs text-slate-500">NIS Pesantren</dt>
                       <dd className="font-mono text-xs font-medium text-slate-900 mt-1 tabular-nums">
                         {getSantriNisPesantren(selectedSantri)}
+                        {selectedSantri.nisOverride && (
+                          <span className="mt-1 block rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-sans font-normal text-amber-800">
+                            Override manual Developer
+                            {selectedSantri.nisOverrideReason
+                              ? `: ${selectedSantri.nisOverrideReason}`
+                              : ''}
+                            {selectedSantri.nisOverrideAt &&
+                            typeof selectedSantri.nisOverrideAt.toDate === 'function'
+                              ? ` (${selectedSantri.nisOverrideAt
+                                  .toDate()
+                                  .toLocaleDateString('id-ID')})`
+                              : ''}
+                          </span>
+                        )}
                       </dd>
                     </div>
                     <div>
@@ -1535,52 +1741,206 @@ export const SantriView: React.FC<SantriViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <div className="flex items-center justify-between mb-1">
-                          <label className="block text-xs font-medium text-slate-700">
-                            NIS Pesantren (Madin / TPQ) *
+                    <div
+                      className={`rounded-xl border p-3.5 space-y-3 ${
+                        isNisRedState
+                          ? 'border-red-300 bg-red-50/60'
+                          : 'border-slate-200 bg-slate-50/70'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <Lock className={`w-3.5 h-3.5 ${isNisRedState ? 'text-red-600' : 'text-slate-500'}`} />
+                          <span className={`text-xs font-medium ${isNisRedState ? 'text-red-900' : 'text-slate-800'}`}>
+                            Generator NIS Pesantren (Otomatis: {PONDOK_CODE} + DDMMYYYY + NNNN)
+                          </span>
+                        </div>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 text-[11px] font-mono tabular-nums rounded border ${
+                            isNisRedState
+                              ? 'border-red-300 bg-red-100 text-red-800'
+                              : 'border-slate-200 bg-white text-slate-600'
+                          }`}
+                        >
+                          {parsedNisPreview
+                            ? `Urutan otomatis: #${parsedNisPreview.seqStr}`
+                            : editingSantri
+                            ? 'Format khusus'
+                            : `Urutan berikut: #${String(nextAutoNisSeq).padStart(4, '0')}`}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className={`block text-xs font-medium mb-1 ${isNisRedState ? 'text-red-800' : 'text-slate-700'}`}>
+                            Setting Tanggal / Tanggal Masuk
                           </label>
-                          {!editingSantri && (
+                          <input
+                            type="date"
+                            value={form.tanggalMasuk}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const effectiveDate = val || getTodayISO();
+                              setNisnDate(effectiveDate);
+                              setTxDuplicateNis(null);
+                              if (!editingSantri && !devOverrideEnabled) {
+                                setForm({
+                                  ...form,
+                                  tanggalMasuk: val,
+                                  nisPesantren: computeAutoNisForDate(effectiveDate),
+                                });
+                              } else {
+                                setForm({ ...form, tanggalMasuk: val });
+                              }
+                            }}
+                            className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                          />
+                          <p className="text-[11px] text-slate-500 mt-1">
+                            Bebas pilih tanggal lampau (backdate); otomatis menyusun DDMMYYYY pada NIS.
+                          </p>
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between mb-1">
+                            <label className={`block text-xs font-medium ${isNisRedState ? 'text-red-800' : 'text-slate-700'}`}>
+                              NIS Pesantren (Madin / TPQ) *
+                            </label>
+                            {!editingSantri && !devOverrideEnabled && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setTxDuplicateNis(null);
+                                  setForm({
+                                    ...form,
+                                    nisPesantren: computeAutoNisForDate(
+                                      form.tanggalMasuk || nisnDate || getTodayISO()
+                                    ),
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-700 hover:text-teal-800 cursor-pointer"
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                                Segarkan Urutan
+                              </button>
+                            )}
+                          </div>
+                          <input
+                            type="text"
+                            required
+                            readOnly={!(isSuperAdmin && devOverrideEnabled)}
+                            value={form.nisPesantren}
+                            onChange={(e) => {
+                              if (!(isSuperAdmin && devOverrideEnabled)) return;
+                              setTxDuplicateNis(null);
+                              setForm({
+                                ...form,
+                                nisPesantren: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''),
+                              });
+                            }}
+                            placeholder="PPMT010120270001"
+                            className={`w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border focus:outline-none ${
+                              isNisRedState
+                                ? 'border-red-400 bg-red-50 text-red-900 ring-1 ring-red-300'
+                                : isSuperAdmin && devOverrideEnabled
+                                ? 'border-amber-400 bg-white text-slate-900 focus:ring-2 focus:ring-amber-500/20'
+                                : 'border-slate-200 bg-white text-slate-700'
+                            }`}
+                          />
+                          {isNisRedState ? (
+                            <p className="mt-1 flex items-start gap-1 text-[11px] font-medium text-red-700">
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                              <span>
+                                {duplicateNisMatch
+                                  ? `Duplikat! NIS sudah terdaftar atas nama "${duplicateNisMatch.namaLengkap}". Penyimpanan diblokir.`
+                                  : `Duplikat! NIS ${txDuplicateNis} sudah terdaftar di pondokId "${normalizedActivePondokId}". Penyimpanan diblokir.`}
+                              </span>
+                            </p>
+                          ) : parsedNisPreview ? (
+                            <p className="mt-1 text-[11px] text-slate-500 font-mono">
+                              {parsedNisPreview.prefix} · {parsedNisPreview.datePart.slice(0, 2)}/
+                              {parsedNisPreview.datePart.slice(2, 4)}/{parsedNisPreview.datePart.slice(4, 8)} · #{parsedNisPreview.seqStr}
+                            </p>
+                          ) : (
+                            <p className="mt-1 text-[11px] text-amber-700">
+                              Format di luar pola standar {PONDOK_CODE}DDMMYYYYNNNN.
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      {isSuperAdmin && (
+                        <div className="pt-2.5 border-t border-slate-200/80 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-medium text-amber-800">
+                              Override Manual (Khusus Developer)
+                            </span>
                             <button
                               type="button"
                               onClick={() => {
-                                if (manualNisnMode) {
-                                  setForm({
-                                    ...form,
-                                    nisPesantren: generateNextNisnPPMT(
-                                      santriList.map((s) => getSantriNisPesantren(s)),
-                                      PONDOK_CODE,
-                                      nisnDate
-                                    ),
-                                  });
+                                const next = !devOverrideEnabled;
+                                setDevOverrideEnabled(next);
+                                setTxDuplicateNis(null);
+                                if (!next) {
+                                  setDevOverrideReason('');
+                                  setDevOverrideConfirmed(false);
+                                  if (editingSantri) {
+                                    setForm({
+                                      ...form,
+                                      nisPesantren: getSantriNisPesantren(editingSantri),
+                                    });
+                                  } else {
+                                    setForm({
+                                      ...form,
+                                      nisPesantren: computeAutoNisForDate(
+                                        form.tanggalMasuk || nisnDate || getTodayISO()
+                                      ),
+                                    });
+                                  }
                                 }
-                                setManualNisnMode((v) => !v);
                               }}
-                              className="text-[11px] font-medium text-teal-700 hover:text-teal-800 cursor-pointer"
+                              className={`px-2.5 py-1 text-[11px] font-medium rounded border cursor-pointer ${
+                                devOverrideEnabled
+                                  ? 'border-amber-400 bg-amber-100 text-amber-900'
+                                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                              }`}
                             >
-                              {manualNisnMode ? 'Otomatis' : 'Manual'}
+                              {devOverrideEnabled ? 'Kembali ke Otomatis' : 'Aktifkan Override'}
                             </button>
+                          </div>
+
+                          {devOverrideEnabled && (
+                            <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/70 p-2.5">
+                              <div>
+                                <label className="block text-[11px] font-medium text-amber-900 mb-1">
+                                  Alasan Override Manual (tersimpan di audit) *
+                                </label>
+                                <textarea
+                                  rows={2}
+                                  maxLength={300}
+                                  value={devOverrideReason}
+                                  onChange={(e) => setDevOverrideReason(e.target.value)}
+                                  placeholder="Contoh: Penyesuaian urutan migrasi buku induk lama."
+                                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-amber-300 rounded-md focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                                />
+                              </div>
+                              <label className="flex items-start gap-2 text-[11px] text-amber-900 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={devOverrideConfirmed}
+                                  onChange={(e) => setDevOverrideConfirmed(e.target.checked)}
+                                  className="mt-0.5 rounded border-amber-400 text-amber-700 focus:ring-amber-600"
+                                />
+                                <span>
+                                  Saya mengonfirmasi perubahan manual NIS Pesantren ini sebagai Developer dan bertanggung jawab atas catatan auditnya.
+                                </span>
+                              </label>
+                            </div>
                           )}
                         </div>
-                        <input
-                          type="text"
-                          required
-                          readOnly={Boolean(editingSantri) || !manualNisnMode}
-                          disabled={Boolean(editingSantri)}
-                          value={form.nisPesantren}
-                          onChange={(e) =>
-                            setForm({ ...form, nisPesantren: e.target.value.toUpperCase() })
-                          }
-                          placeholder="PPMT010120260001"
-                          className={`w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700 ${
-                            Boolean(editingSantri) || !manualNisnMode
-                              ? 'bg-slate-50 text-slate-600'
-                              : 'bg-white'
-                          }`}
-                        />
-                      </div>
+                      )}
+                    </div>
 
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-medium text-slate-700 mb-1">
                           pondokId (Tenant)
@@ -1589,10 +1949,40 @@ export const SantriView: React.FC<SantriViewProps> = ({
                           type="text"
                           readOnly
                           disabled
-                          value={editingSantri?.pondokId || activePondokId}
+                          value={editingSantri?.pondokId || normalizedActivePondokId}
                           className="w-full px-3 py-2 text-sm font-mono bg-slate-50 text-slate-500 border border-slate-200 rounded-lg cursor-not-allowed"
                         />
                       </div>
+
+                      {!editingSantri ? (
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                            Status Awal *
+                          </label>
+                          <select
+                            value={form.status}
+                            onChange={(e) =>
+                              setForm({ ...form, status: e.target.value as StatusSantri })
+                            }
+                            className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                          >
+                            <option value="Menetap">Aktif — Mukim (Menetap)</option>
+                            <option value="Kalong">Aktif — Kalong (Pulang Pergi)</option>
+                          </select>
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                            Status Saat Ini
+                          </label>
+                          <div className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-slate-50 text-slate-600 flex items-center justify-between">
+                            <span>
+                              {SANTRI_CATEGORY_META[getSantriCategory(editingSantri)].label}
+                            </span>
+                            <span className="text-[11px] text-slate-400">Ubah via Mutasi</span>
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1636,69 +2026,6 @@ export const SantriView: React.FC<SantriViewProps> = ({
                           onChange={(val) => setForm({ ...form, kelasMarhalah: val })}
                         />
                       </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">
-                          Tanggal Masuk / Bergabung
-                        </label>
-                        <input
-                          type="date"
-                          value={form.tanggalMasuk}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setNisnDate(val || getTodayISO());
-                            if (!editingSantri && !manualNisnMode && val) {
-                              setForm({
-                                ...form,
-                                tanggalMasuk: val,
-                                nisPesantren: generateNextNisnPPMT(
-                                  santriList.map((s) => getSantriNisPesantren(s)),
-                                  PONDOK_CODE,
-                                  val
-                                ),
-                              });
-                            } else {
-                              setForm({ ...form, tanggalMasuk: val });
-                            }
-                          }}
-                          className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-                        />
-                        <p className="text-[11px] text-slate-500 mt-1">
-                          Sesuai tanggal aktual mulai mondok (bebas pilih tanggal lampau).
-                        </p>
-                      </div>
-
-                      {!editingSantri ? (
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1">
-                            Status Awal *
-                          </label>
-                          <select
-                            value={form.status}
-                            onChange={(e) =>
-                              setForm({ ...form, status: e.target.value as StatusSantri })
-                            }
-                            className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-                          >
-                            <option value="Menetap">Aktif — Mukim (Menetap)</option>
-                            <option value="Kalong">Aktif — Kalong (Pulang Pergi)</option>
-                          </select>
-                        </div>
-                      ) : (
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1">
-                            Status Saat Ini
-                          </label>
-                          <div className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-slate-50 text-slate-600 flex items-center justify-between">
-                            <span>
-                              {SANTRI_CATEGORY_META[getSantriCategory(editingSantri)].label}
-                            </span>
-                            <span className="text-[11px] text-slate-400">Ubah via Mutasi</span>
-                          </div>
-                        </div>
-                      )}
                     </div>
 
                     <div>
@@ -1860,8 +2187,8 @@ export const SantriView: React.FC<SantriViewProps> = ({
                   )}
                   <button
                     type="submit"
-                    disabled={saving || Boolean(daftarMerahMatch)}
-                    className="px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-60 rounded-lg cursor-pointer"
+                    disabled={saving || Boolean(daftarMerahMatch) || isNisRedState}
+                    className="px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-60 disabled:cursor-not-allowed rounded-lg cursor-pointer"
                   >
                     {saving ? 'Menyimpan...' : 'Simpan Data'}
                   </button>

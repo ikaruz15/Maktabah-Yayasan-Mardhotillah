@@ -271,7 +271,9 @@ service cloud.firestore {
         data.keys().hasOnly([
           'nis', 'nisPesantren', 'nisSekolahFormal', 'namaLengkap', 'namaArab', 'jenisKelamin', 'jenjang', 'kelasMarhalah', 'asrama',
           'namaWali', 'namaWaliArab', 'kontakWali', 'status', 'daftarMerah', 'alasanDikeluarkan',
-          'tanggalDikeluarkan', 'tanggalMasuk', 'targetHafalanJuz', 'capaianHafalanJuz', 'pondokId',
+          'tanggalDikeluarkan', 'tanggalMasuk',
+          'nisOverride', 'nisOverrideReason', 'nisOverrideBy', 'nisOverrideAt',
+          'targetHafalanJuz', 'capaianHafalanJuz', 'pondokId',
           'sharedWithEmails', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.nis is string && data.nis.size() >= 2 && data.nis.size() <= 32 && data.nis.matches('^[a-zA-Z0-9_\\-]+$') &&
@@ -291,6 +293,10 @@ service cloud.firestore {
         (!('alasanDikeluarkan' in data) || (data.alasanDikeluarkan is string && data.alasanDikeluarkan.size() <= 300)) &&
         (!('tanggalDikeluarkan' in data) || data.tanggalDikeluarkan == '' || isValidDateStr(data.tanggalDikeluarkan)) &&
         (!('tanggalMasuk' in data) || data.tanggalMasuk == '' || isValidDateStr(data.tanggalMasuk)) &&
+        (!('nisOverride' in data) || data.nisOverride is bool) &&
+        (!('nisOverrideReason' in data) || (data.nisOverrideReason is string && data.nisOverrideReason.size() <= 300)) &&
+        (!('nisOverrideBy' in data) || data.nisOverrideBy == '' || isValidId(data.nisOverrideBy)) &&
+        (!('nisOverrideAt' in data) || data.nisOverrideAt is timestamp) &&
         isValidJuz(data.targetHafalanJuz) &&
         isValidJuz(data.capaianHafalanJuz) &&
         isValidOptionalPondokId(data) &&
@@ -955,7 +961,10 @@ service cloud.firestore {
     }
 
     match /santri/{santriId} {
-      allow get: if isValidId(santriId) && sameTenant(existing()) && (isAdmin() || isBendahara() || isListedStaff() || isWaliKelasOf(existing().jenjang, existing().kelasMarhalah));
+      allow get: if isValidId(santriId) && (
+        (resource == null && isAuthorizedStaff()) ||
+        (sameTenant(existing()) && (isAdmin() || isBendahara() || isListedStaff() || isWaliKelasOf(existing().jenjang, existing().kelasMarhalah)))
+      );
       allow list: if (myPondokId() == 'default' && (isAdmin() || isBendahara() || isListedStaff() || isWaliKelasOf(existing().jenjang, existing().kelasMarhalah))) ||
         (sameTenant(existing()) && (isAdmin() || isBendahara() || isListedStaff() || isWaliKelasOf(existing().jenjang, existing().kelasMarhalah)));
       allow create: if isSignedIn() && isValidId(santriId) && isValidSantri(incoming()) &&
@@ -963,6 +972,10 @@ service cloud.firestore {
         incoming().createdBy == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
+        (!('nisOverride' in incoming()) || incoming().nisOverride == false || isSuperAdmin()) &&
+        (!('nisOverrideReason' in incoming()) || incoming().nisOverrideReason == '' || isSuperAdmin()) &&
+        (!('nisOverrideBy' in incoming()) || incoming().nisOverrideBy == '' || isSuperAdmin()) &&
+        (!('nisOverrideAt' in incoming()) || isSuperAdmin()) &&
         isAuthorizedStaff() &&
         staffCanAccessJenjang(incoming().jenjang);
       allow update: if isSignedIn() && isValidId(santriId) && isValidSantri(incoming()) &&
@@ -970,6 +983,8 @@ service cloud.firestore {
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
+        (!incoming().diff(existing()).affectedKeys().hasAny(['nisOverride', 'nisOverrideReason', 'nisOverrideBy', 'nisOverrideAt']) || isSuperAdmin()) &&
+        (!incoming().diff(existing()).affectedKeys().hasAny(['nis', 'nisPesantren']) || isSuperAdmin()) &&
         isAuthorizedStaff() &&
         staffCanAccessJenjang(incoming().jenjang) && (
           isAdmin() ||

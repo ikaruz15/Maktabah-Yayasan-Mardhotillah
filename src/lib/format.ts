@@ -138,6 +138,49 @@ export function formatDateInputToDDMMYYYY(isoDate: string): string {
   return `${d}${m}${y}`;
 }
 
+export const NIS_PESANTREN_PPMT_REGEX = /^PPMT(\d{2})(\d{2})(\d{4})(\d{4})$/;
+
+export function parseNisPesantrenPPMT(
+  raw: string,
+  pondokCode = 'PPMT'
+): { prefix: string; datePart: string; seqStr: string; seqNum: number } | null {
+  const val = (raw || '').trim().toUpperCase();
+  const re = new RegExp(`^(${pondokCode})(\\d{8})(\\d{4})$`);
+  const match = val.match(re);
+  if (!match) return null;
+  return {
+    prefix: match[1],
+    datePart: match[2],
+    seqStr: match[3],
+    seqNum: Number(match[3]),
+  };
+}
+
+export function getNextNisSequence(
+  existingNisList: string[],
+  pondokCode = 'PPMT'
+): number {
+  let maxSeq = 0;
+  const used = new Set<number>();
+
+  existingNisList.forEach((raw) => {
+    const parsed = parseNisPesantrenPPMT(raw, pondokCode);
+    if (parsed && parsed.seqNum > 0) {
+      used.add(parsed.seqNum);
+      if (parsed.seqNum > maxSeq) maxSeq = parsed.seqNum;
+    }
+  });
+
+  let candidate = maxSeq + 1;
+  if (candidate > 9999) {
+    candidate = 1;
+    while (used.has(candidate) && candidate <= 9999) {
+      candidate += 1;
+    }
+  }
+  return candidate;
+}
+
 export function generateNextNisnPPMT(
   existingNisList: string[],
   pondokCode = 'PPMT',
@@ -149,30 +192,18 @@ export function generateNextNisnPPMT(
       : formatDateInputToDDMMYYYY(isoDateOrDDMMYYYY || getTodayISO());
 
   const prefix = `${pondokCode}${datePart}`;
-  const usedNumbers = new Set<number>();
+  const normalizedSet = new Set(
+    existingNisList.map((n) => (n || '').trim().toUpperCase()).filter(Boolean)
+  );
 
-  existingNisList.forEach((raw) => {
-    const val = (raw || '').trim().toUpperCase();
-    if (val.startsWith(prefix)) {
-      const suffix = val.slice(prefix.length);
-      if (/^\d{4}$/.test(suffix)) {
-        usedNumbers.add(Number(suffix));
-      }
-    } else if (val.startsWith(pondokCode) && /^\d{4}$/.test(val.slice(-4)) && val.length === pondokCode.length + 12) {
-      usedNumbers.add(Number(val.slice(-4)));
-    }
-  });
-
-  let nextNum = 1;
+  let nextNum = getNextNisSequence(existingNisList, pondokCode);
+  let guard = 0;
   while (
-    usedNumbers.has(nextNum) ||
-    existingNisList.some(
-      (n) =>
-        (n || '').trim().toUpperCase() ===
-        `${prefix}${String(nextNum).padStart(4, '0')}`
-    )
+    guard < 9999 &&
+    normalizedSet.has(`${prefix}${String(nextNum).padStart(4, '0')}`)
   ) {
-    nextNum += 1;
+    nextNum = nextNum >= 9999 ? 1 : nextNum + 1;
+    guard += 1;
   }
 
   return `${prefix}${String(nextNum).padStart(4, '0')}`;
