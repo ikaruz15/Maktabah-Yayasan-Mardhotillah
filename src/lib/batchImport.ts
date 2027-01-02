@@ -302,6 +302,7 @@ export const SANTRI_TEMPLATE_SPEC: BatchTemplateSpec = {
     'namaWali',
     'namaWaliArab',
     'kontakWali',
+    'alamatRumah',
     'status',
     'targetHafalanJuz',
     'capaianHafalanJuz',
@@ -318,6 +319,7 @@ export const SANTRI_TEMPLATE_SPEC: BatchTemplateSpec = {
       'H. Abdul Karim',
       'الحاج عبد الكريم',
       '081234567890',
+      'Jl. KH. Hasyim Asyari No. 12, Desa Tebuireng, Kec. Diwek, Kab. Jombang',
       'Menetap',
       5,
       1,
@@ -547,6 +549,7 @@ export function validateSantriBatch(params: {
     const namaWali = getField(raw, 'namaWali', 'wali');
     const namaWaliArab = getField(raw, 'namaWaliArab');
     const kontakWali = getField(raw, 'kontakWali', 'noWali', 'hpWali', 'teleponWali');
+    const alamatRumah = getField(raw, 'alamatRumah', 'alamat', 'alamatLengkap');
     const statusRaw = getField(raw, 'status') || 'Menetap';
     const targetRaw = getField(raw, 'targetHafalanJuz', 'targetJuz') || '0';
     const capaianRaw = getField(raw, 'capaianHafalanJuz', 'capaianJuz') || '0';
@@ -586,6 +589,9 @@ export function validateSantriBatch(params: {
     }
     if (kontakWali.length < 6 || kontakWali.length > 30) {
       errors.push('kontakWali wajib 6–30 karakter.');
+    }
+    if (alamatRumah && alamatRumah.length > FIELD_LIMITS.ALAMAT_RUMAH_MAX) {
+      errors.push(`alamatRumah maksimal ${FIELD_LIMITS.ALAMAT_RUMAH_MAX} karakter.`);
     }
 
     const matchedStatus = validStatus.find(
@@ -654,6 +660,7 @@ export function validateSantriBatch(params: {
               namaWali: namaWali.slice(0, 120),
               namaWaliArab: namaWaliArab.slice(0, 180),
               kontakWali: kontakWali.slice(0, 30),
+              ...(alamatRumah ? { alamatRumah: alamatRumah.slice(0, FIELD_LIMITS.ALAMAT_RUMAH_MAX) } : {}),
               status,
               daftarMerah: isDikeluarkan,
               alasanDikeluarkan: isDikeluarkan ? existingMatch?.alasanDikeluarkan || '' : '',

@@ -271,7 +271,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'nis', 'nisPesantren', 'nisSekolahFormal', 'namaLengkap', 'namaArab', 'jenisKelamin', 'jenjang', 'kelasMarhalah', 'asrama',
           'namaWali', 'namaWaliArab', 'kontakWali', 'status', 'daftarMerah', 'alasanDikeluarkan',
-          'tanggalDikeluarkan', 'tanggalMasuk',
+          'tanggalDikeluarkan', 'tanggalMasuk', 'alamatRumah',
           'nisOverride', 'nisOverrideReason', 'nisOverrideBy', 'nisOverrideAt',
           'targetHafalanJuz', 'capaianHafalanJuz', 'pondokId',
           'sharedWithEmails', 'createdBy', 'createdAt', 'updatedAt'
@@ -293,6 +293,7 @@ service cloud.firestore {
         (!('alasanDikeluarkan' in data) || (data.alasanDikeluarkan is string && data.alasanDikeluarkan.size() <= 300)) &&
         (!('tanggalDikeluarkan' in data) || data.tanggalDikeluarkan == '' || isValidDateStr(data.tanggalDikeluarkan)) &&
         (!('tanggalMasuk' in data) || data.tanggalMasuk == '' || isValidDateStr(data.tanggalMasuk)) &&
+        (!('alamatRumah' in data) || (data.alamatRumah is string && data.alamatRumah.size() <= 320)) &&
         (!('nisOverride' in data) || data.nisOverride is bool) &&
         (!('nisOverrideReason' in data) || (data.nisOverrideReason is string && data.nisOverrideReason.size() <= 300)) &&
         (!('nisOverrideBy' in data) || data.nisOverrideBy == '' || isValidId(data.nisOverrideBy)) &&
@@ -989,7 +990,7 @@ service cloud.firestore {
         staffCanAccessJenjang(incoming().jenjang) && (
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'nisSekolahFormal', 'tanggalMasuk', 'namaLengkap', 'namaArab', 'jenjang', 'kelasMarhalah', 'asrama', 'namaWali', 'namaWaliArab', 'kontakWali',
+            'nisSekolahFormal', 'tanggalMasuk', 'alamatRumah', 'namaLengkap', 'namaArab', 'jenjang', 'kelasMarhalah', 'asrama', 'namaWali', 'namaWaliArab', 'kontakWali',
             'status', 'daftarMerah', 'alasanDikeluarkan', 'tanggalDikeluarkan',
             'targetHafalanJuz', 'capaianHafalanJuz', 'sharedWithEmails', 'updatedAt'
           ])

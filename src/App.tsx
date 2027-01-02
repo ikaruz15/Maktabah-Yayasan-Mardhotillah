@@ -55,6 +55,14 @@ import { TranskripView } from './components/TranskripView';
 import { WaliKelasDashboardView } from './components/WaliKelasDashboardView';
 import { applyWindowBranding, getCachedIdentitas, resolveLogoUrl } from './lib/branding';
 import { auth, db, handleFirestoreError, OperationType } from './lib/firebase';
+import {
+  checkSessionValidity,
+  clearSessionMarkers,
+  isSessionLoginInProgress,
+  markSessionActive,
+  SessionInvalidReason,
+  setLogoutNotice,
+} from './lib/sessionGuard';
 import { seedSamplePesantrenData } from './lib/seedData';
 import { computeSharedEmailsForJenjang, getJenjangLabel } from './lib/jenjangConfig';
 import { buildWaDevHref } from './lib/waDev';
@@ -190,16 +198,82 @@ function MainWorkspace() {
   const [raportSantriId, setRaportSantriId] = useState<string | null>(null);
   const [openLaporanSignal, setOpenLaporanSignal] = useState(0);
 
+  const clearLocalSessionState = React.useCallback(() => {
+    setUser(null);
+    setStaffDoc(null);
+    setSantriList([]);
+    setDirektoriPengajarList([]);
+    setPengajarList([]);
+    setAbsensiList([]);
+    setLaporanList([]);
+    setPenggajianList([]);
+    setDirosahList([]);
+    setStaffList([]);
+    setKalamList([]);
+    setProfilTtdList([]);
+    setTaftisanList([]);
+    setAkhlakList([]);
+    setSetoranList([]);
+    setSyahadahList([]);
+    setPermohonanAlumniList([]);
+    setBankSoalList([]);
+    setTemplateSoalList([]);
+    setPrefillAlumniSyahadah(null);
+    setPreselectedSantriId(null);
+    setRaportSantriId(null);
+    setActiveModule('dashboard');
+    setDataLoading(false);
+    setAuthCheckingRole(false);
+  }, []);
+
+  const forcingSignOutRef = useRef(false);
+  const forceSessionLogout = React.useCallback(
+    async (reason: SessionInvalidReason) => {
+      if (forcingSignOutRef.current) return;
+      forcingSignOutRef.current = true;
+      clearSessionMarkers();
+      if (reason === 'expired') {
+        setLogoutNotice(
+          'Sesi berakhir karena sudah melewati pergantian hari. Silakan masuk kembali.'
+        );
+      } else {
+        setLogoutNotice(
+          'Sesi sebelumnya telah berakhir. Silakan masuk kembali untuk melanjutkan.'
+        );
+      }
+      clearLocalSessionState();
+      try {
+        await signOut(auth);
+      } catch {
+        // Ignore signOut network errors; local state is already cleared.
+      } finally {
+        forcingSignOutRef.current = false;
+        setAuthReady(true);
+      }
+    },
+    [clearLocalSessionState]
+  );
+
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (currentUser) => {
-      setUser(currentUser);
       if (!currentUser) {
-        setStaffDoc(null);
+        clearLocalSessionState();
         setAuthReady(true);
-        setDataLoading(false);
         return;
       }
 
+      const sessionCheck = checkSessionValidity();
+      if (!sessionCheck.valid) {
+        if (isSessionLoginInProgress()) {
+          // Brand-new login initiated from LoginScreen right now
+          markSessionActive();
+        } else {
+          await forceSessionLogout(sessionCheck.reason || 'missing');
+          return;
+        }
+      }
+
+      setUser(currentUser);
       setAuthCheckingRole(true);
       try {
         const snap = await getDoc(doc(db, 'admins', currentUser.uid));
@@ -216,7 +290,32 @@ function MainWorkspace() {
       }
     });
     return () => unsub();
-  }, []);
+  }, [clearLocalSessionState, forceSessionLogout]);
+
+  // Re-verify active session when tab regains visibility/focus or crosses midnight
+  useEffect(() => {
+    if (!user) return;
+    const verifyActiveSession = () => {
+      if (isSessionLoginInProgress()) return;
+      const check = checkSessionValidity();
+      if (!check.valid) {
+        void forceSessionLogout(check.reason || 'expired');
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        verifyActiveSession();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', verifyActiveSession);
+    const intervalId = window.setInterval(verifyActiveSession, 60_000);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', verifyActiveSession);
+      window.clearInterval(intervalId);
+    };
+  }, [user, forceSessionLogout]);
 
   const isSuperAdmin = Boolean(
     user?.emailVerified && user?.email === SUPER_ADMIN_EMAIL
@@ -904,8 +1003,21 @@ function MainWorkspace() {
   };
 
   const handleSignOut = async () => {
+    clearSessionMarkers();
+    clearLocalSessionState();
     await signOut(auth);
   };
+
+  const handleSantriSaved = React.useCallback((saved: Santri) => {
+    setSantriList((prev) => {
+      const idx = prev.findIndex((s) => s.id === saved.id);
+      const next =
+        idx >= 0
+          ? prev.map((s) => (s.id === saved.id ? saved : s))
+          : [...prev, saved];
+      return next.sort((a, b) => a.namaLengkap.localeCompare(b.namaLengkap));
+    });
+  }, []);
 
   if (!authReady || authCheckingRole) {
     return (
@@ -1409,6 +1521,7 @@ function MainWorkspace() {
                   isSuperAdmin={isSuperAdmin}
                   userJenjangAkses={userJenjangAkses}
                   onAddLaporanForSantri={(id) => handleQuickAddLaporan(id)}
+                  onSantriSaved={handleSantriSaved}
                 />
               )}
 

@@ -236,6 +236,8 @@ export const FIELD_LIMITS = {
   DIROSAH_NAMA_MAX: 120,
   DIROSAH_KETERANGAN_MAX: 150,
   ALASAN_KELUAR_MAX: 300,
+  ALAMAT_RUMAH_MIN: 8,
+  ALAMAT_RUMAH_MAX: 320,
   ALAMAT_PONDOK_MAX: 240,
   TAHUN_AJARAN_MAX: 20,
   KELAS_WALI_MAX: 10,
@@ -291,6 +293,7 @@ export interface Santri {
   alasanDikeluarkan?: string;
   tanggalDikeluarkan?: string;
   tanggalMasuk?: string;
+  alamatRumah?: string;
   nisOverride?: boolean;
   nisOverrideReason?: string;
   nisOverrideBy?: string;

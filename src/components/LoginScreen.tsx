@@ -15,6 +15,12 @@ import {
 } from 'lucide-react';
 import { applyWindowBranding, getCachedIdentitas, resolveLogoUrl } from '../lib/branding';
 import { auth, googleProvider, usernameToStaffEmail } from '../lib/firebase';
+import {
+  beginSessionLogin,
+  cancelSessionLogin,
+  consumeLogoutNotice,
+  markSessionActive,
+} from '../lib/sessionGuard';
 import { buildWaDevHref } from '../lib/waDev';
 import { DEFAULT_FAVICON_URL, DEFAULT_NAMA_PONDOK, FIELD_LIMITS } from '../types/pesantren';
 import { BantuanQnaModal } from './BantuanQnaModal';
@@ -42,6 +48,7 @@ export const LoginScreen: React.FC = () => {
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(() => consumeLogoutNotice());
 
   const hasCustomPondokName =
     identitas.namaPondok.trim().length >= 2 &&
@@ -93,10 +100,14 @@ export const LoginScreen: React.FC = () => {
     }
 
     setLoading(true);
+    setSessionNotice(null);
+    beginSessionLogin();
     try {
       const internalEmail = usernameToStaffEmail(cleanUsername);
       await signInWithEmailAndPassword(auth, internalEmail, password);
+      markSessionActive();
     } catch (err) {
+      cancelSessionLogin();
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/operation-not-allowed') {
         setErrorMsg(
@@ -123,9 +134,13 @@ export const LoginScreen: React.FC = () => {
   const handleGoogleSignIn = async () => {
     setLoading(true);
     setErrorMsg(null);
+    setSessionNotice(null);
+    beginSessionLogin();
     try {
       await signInWithPopup(auth, googleProvider);
+      markSessionActive();
     } catch (err) {
+      cancelSessionLogin();
       const msg =
         err instanceof Error
           ? err.message
@@ -360,6 +375,15 @@ export const LoginScreen: React.FC = () => {
                 Developer
               </button>
             </div>
+
+            {sessionNotice && !errorMsg && (
+              <p
+                role="status"
+                className="text-xs leading-relaxed text-amber-100 bg-amber-950/55 border border-[#E6C980]/35 rounded-xl px-4 py-2.5"
+              >
+                {sessionNotice}
+              </p>
+            )}
 
             {errorMsg && (
               <p

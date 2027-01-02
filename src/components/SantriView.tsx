@@ -94,6 +94,7 @@ interface SantriViewProps {
   isSuperAdmin?: boolean;
   userJenjangAkses: JenjangAkses;
   onAddLaporanForSantri: (santriId: string) => void;
+  onSantriSaved?: (saved: Santri) => void;
 }
 
 interface SantriFormState {
@@ -105,6 +106,7 @@ interface SantriFormState {
   jenjang: JenjangPendidikan;
   kelasMarhalah: string;
   asrama: string;
+  alamatRumah: string;
   namaWali: string;
   namaWaliArab: string;
   kontakWali: string;
@@ -132,6 +134,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
   isSuperAdmin = false,
   userJenjangAkses,
   onAddLaporanForSantri,
+  onSantriSaved,
 }) => {
   const defaultJenjang: JenjangPendidikan =
     userJenjangAkses === 'Semua' ? 'Madin' : userJenjangAkses;
@@ -149,12 +152,13 @@ export const SantriView: React.FC<SantriViewProps> = ({
       jenjang: defaultJenjang,
       kelasMarhalah: firstKelas,
       asrama: '',
+      alamatRumah: '',
       namaWali: '',
       namaWaliArab: '',
       kontakWali: '',
       status: 'Menetap',
       tanggalMasuk: '',
-      targetHafalanJuz: defaultJenjang === 'TPQ' ? 2 : 5,
+      targetHafalanJuz: 0,
       capaianHafalanJuz: 0,
     };
   };
@@ -176,6 +180,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
   const [devOverrideReason, setDevOverrideReason] = useState('');
   const [devOverrideConfirmed, setDevOverrideConfirmed] = useState(false);
   const [txDuplicateNis, setTxDuplicateNis] = useState<string | null>(null);
+  const [alamatError, setAlamatError] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -263,6 +268,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
         (s.namaArab && s.namaArab.toLowerCase().includes(q)) ||
         matchesSantriDualNis(s, q) ||
         s.kelasMarhalah.toLowerCase().includes(q) ||
+        (s.alamatRumah && s.alamatRumah.toLowerCase().includes(q)) ||
         s.namaWali.toLowerCase().includes(q);
       const matchJenjang = jenjangFilter === 'Semua' || sJenjang === jenjangFilter;
       const matchKelas = kelasFilter === 'Semua' || s.kelasMarhalah === kelasFilter;
@@ -349,12 +355,14 @@ export const SantriView: React.FC<SantriViewProps> = ({
     setDevOverrideReason('');
     setDevOverrideConfirmed(false);
     setTxDuplicateNis(null);
+    setAlamatError(false);
     setFormStage(1);
     setForm({
       ...buildDefaultForm(),
       nisPesantren: autoNisn,
       nisSekolahFormal: '',
       tanggalMasuk: todayIso,
+      alamatRumah: '',
     });
     setFormError(null);
     setIsModalOpen(true);
@@ -367,6 +375,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
     setDevOverrideReason('');
     setDevOverrideConfirmed(false);
     setTxDuplicateNis(null);
+    setAlamatError(false);
     setFormStage(1);
     setForm({
       nisPesantren: getSantriNisPesantren(santri),
@@ -377,13 +386,14 @@ export const SantriView: React.FC<SantriViewProps> = ({
       jenjang: santri.jenjang || 'Madin',
       kelasMarhalah: santri.kelasMarhalah,
       asrama: santri.asrama || '',
+      alamatRumah: santri.alamatRumah || '',
       namaWali: isSentinelWali(santri.namaWali) ? '' : santri.namaWali,
       namaWaliArab: santri.namaWaliArab || '',
       kontakWali: isSentinelKontak(santri.kontakWali) ? '' : santri.kontakWali,
       status: santri.status,
       tanggalMasuk: santri.tanggalMasuk || '',
-      targetHafalanJuz: santri.targetHafalanJuz,
-      capaianHafalanJuz: santri.capaianHafalanJuz,
+      targetHafalanJuz: santri.targetHafalanJuz ?? 0,
+      capaianHafalanJuz: santri.capaianHafalanJuz ?? 0,
     });
     setFormError(null);
     setIsModalOpen(true);
@@ -477,6 +487,8 @@ export const SantriView: React.FC<SantriViewProps> = ({
       .slice(0, FIELD_LIMITS.NIS_SEKOLAH_MAX);
     const namaLengkap = form.namaLengkap.trim();
     const kelasMarhalah = form.kelasMarhalah.trim();
+    const alamatRumah = form.alamatRumah.trim().replace(/\s+/g, ' ');
+    setAlamatError(false);
 
     if (!nisPesantren || !FIELD_LIMITS.ID_PATTERN.test(nisPesantren) || nisPesantren.length < 2) {
       setFormStage(1);
@@ -514,6 +526,20 @@ export const SantriView: React.FC<SantriViewProps> = ({
     if (!kelasMarhalah) {
       setFormStage(1);
       setFormError('Pilih atau tulis kelas / marhalah.');
+      return;
+    }
+    if (!alamatRumah || alamatRumah.length < FIELD_LIMITS.ALAMAT_RUMAH_MIN) {
+      setFormStage(1);
+      setAlamatError(true);
+      setFormError(
+        `Alamat rumah lengkap wajib diisi (minimal ${FIELD_LIMITS.ALAMAT_RUMAH_MIN} karakter, contoh: Jalan/Dusun, Desa, Kecamatan, Kota/Kab).`
+      );
+      return;
+    }
+    if (alamatRumah.length > FIELD_LIMITS.ALAMAT_RUMAH_MAX) {
+      setFormStage(1);
+      setAlamatError(true);
+      setFormError(`Alamat rumah maksimal ${FIELD_LIMITS.ALAMAT_RUMAH_MAX} karakter.`);
       return;
     }
 
@@ -554,8 +580,8 @@ export const SantriView: React.FC<SantriViewProps> = ({
       return;
     }
 
-    const targetJuz = Math.min(30, Math.max(0, Number(form.targetHafalanJuz) || 0));
-    const capaianJuz = Math.min(30, Math.max(0, Number(form.capaianHafalanJuz) || 0));
+    const targetJuzCreate = Math.min(30, Math.max(0, Number(form.targetHafalanJuz) || 0));
+    const capaianJuzCreate = Math.min(30, Math.max(0, Number(form.capaianHafalanJuz) || 0));
     const overrideReasonClean = devOverrideReason.trim().slice(0, 300);
 
     setSaving(true);
@@ -610,9 +636,12 @@ export const SantriView: React.FC<SantriViewProps> = ({
       }
 
       if (editingSantri) {
-        const updatePayload: Record<string, unknown> = {
+        // Preserve existing targetHafalanJuz / capaianHafalanJuz (for academic/mukhafadhoh)
+        // by only sending edited fields in tx.update.
+        const updateFields = {
           nisSekolahFormal,
           tanggalMasuk,
+          alamatRumah: alamatRumah.slice(0, FIELD_LIMITS.ALAMAT_RUMAH_MAX),
           namaLengkap: namaLengkap.slice(0, FIELD_LIMITS.NAMA_MAX),
           namaArab: form.namaArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
           jenisKelamin: form.jenisKelamin,
@@ -622,17 +651,21 @@ export const SantriView: React.FC<SantriViewProps> = ({
           namaWali: waliFinal,
           namaWaliArab: form.namaWaliArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
           kontakWali: kontakFinal,
-          targetHafalanJuz: targetJuz,
-          capaianHafalanJuz: capaianJuz,
           sharedWithEmails: targetEmails,
+        };
+        const updatePayload: Record<string, unknown> = {
+          ...updateFields,
           updatedAt: serverTimestamp(),
         };
 
         // Only send NIS / override fields when Developer explicitly activates override
         // so non-developer updates never violate firestore.rules isSuperAdmin() guards.
+        const prevNis = getSantriNisPesantren(editingSantri).trim().toUpperCase();
+        const nisChanged =
+          isUsingDevOverride &&
+          (nisPesantren !== prevNis || nisPesantren !== (editingSantri.nis || '').trim().toUpperCase());
         if (isUsingDevOverride) {
-          const prevNis = getSantriNisPesantren(editingSantri).trim().toUpperCase();
-          if (nisPesantren !== prevNis || nisPesantren !== (editingSantri.nis || '').trim().toUpperCase()) {
+          if (nisChanged) {
             updatePayload.nis = nisPesantren;
             updatePayload.nisPesantren = nisPesantren;
           }
@@ -659,15 +692,31 @@ export const SantriView: React.FC<SantriViewProps> = ({
           }
           tx.update(targetRef, updatePayload);
         });
-        setToast({ message: `Data ${namaLengkap} diperbarui.`, tone: 'success' });
+
+        const mergedSantri: Santri = {
+          ...editingSantri,
+          ...updateFields,
+          ...(nisChanged ? { nis: nisPesantren, nisPesantren } : {}),
+          ...(isUsingDevOverride
+            ? {
+                nisOverride: true,
+                nisOverrideReason: overrideReasonClean,
+                nisOverrideBy: currentUserUid,
+              }
+            : {}),
+        };
+        onSantriSaved?.(mergedSantri);
+        setSelectedSantriId((prev) => (prev === editingSantri.id ? editingSantri.id : prev));
+        setToast({ message: `Data ${namaLengkap} diperbarui permanen.`, tone: 'success' });
       } else {
         const docId = `santri-${sanitizeIdSegment(normalizedActivePondokId)}-${sanitizeIdSegment(nisPesantren)}`;
         const isDikeluarkan = form.status === 'Dikeluarkan';
-        const createPayload: Record<string, unknown> = {
+        const createFields = {
           nis: nisPesantren,
           nisPesantren,
           nisSekolahFormal,
           tanggalMasuk,
+          alamatRumah: alamatRumah.slice(0, FIELD_LIMITS.ALAMAT_RUMAH_MAX),
           namaLengkap: namaLengkap.slice(0, FIELD_LIMITS.NAMA_MAX),
           namaArab: form.namaArab.trim().slice(0, FIELD_LIMITS.ARAB_NAMA_MAX),
           jenisKelamin: form.jenisKelamin,
@@ -681,11 +730,14 @@ export const SantriView: React.FC<SantriViewProps> = ({
           daftarMerah: isDikeluarkan,
           alasanDikeluarkan: '',
           tanggalDikeluarkan: '',
-          targetHafalanJuz: targetJuz,
-          capaianHafalanJuz: capaianJuz,
+          targetHafalanJuz: targetJuzCreate,
+          capaianHafalanJuz: capaianJuzCreate,
           pondokId: normalizedActivePondokId,
           sharedWithEmails: targetEmails,
           createdBy: currentUserUid,
+        };
+        const createPayload: Record<string, unknown> = {
+          ...createFields,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
@@ -705,8 +757,21 @@ export const SantriView: React.FC<SantriViewProps> = ({
           }
           tx.set(ref, createPayload);
         });
+
+        onSantriSaved?.({
+          id: docId,
+          ...createFields,
+          ...(isUsingDevOverride
+            ? {
+                nisOverride: true,
+                nisOverrideReason: overrideReasonClean,
+                nisOverrideBy: currentUserUid,
+              }
+            : {}),
+        });
         setToast({ message: `Santri ${namaLengkap} berhasil ditambahkan.`, tone: 'success' });
       }
+      setEditingSantri(null);
       setIsModalOpen(false);
     } catch (error) {
       if (error instanceof Error && error.message === 'DUPLICATE_NIS') {
@@ -812,8 +877,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
         'Kontak Wali',
         'Status',
         'Tanggal Masuk',
-        'Capaian Hafalan (Juz)',
-        'Target Hafalan (Juz)',
+        'Alamat Rumah Lengkap',
       ],
       filteredSantri.map((s) => [
         getSantriNisPesantren(s),
@@ -827,8 +891,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
         isSentinelKontak(s.kontakWali) ? '' : s.kontakWali,
         SANTRI_CATEGORY_META[getSantriCategory(s)].label,
         s.tanggalMasuk || '',
-        s.capaianHafalanJuz,
-        s.targetHafalanJuz,
+        s.alamatRumah || '',
       ])
     );
   };
@@ -1037,6 +1100,9 @@ export const SantriView: React.FC<SantriViewProps> = ({
                       <p className="text-[11px] text-slate-400 truncate font-mono tabular-nums">
                         Sekolah: {getSantriNisSekolahFormal(s) || '-'}
                       </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        Alamat: {s.alamatRumah || 'Belum diisi'}
+                      </p>
                       <span
                         className={`inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded-full border ${meta.badgeClass}`}
                       >
@@ -1063,6 +1129,7 @@ export const SantriView: React.FC<SantriViewProps> = ({
                     <th className="py-3 px-5">Nama Lengkap</th>
                     <th className="py-3 px-4">NIS Pesantren</th>
                     <th className="py-3 px-4">Jenjang / Kelas</th>
+                    <th className="py-3 px-4">Alamat Rumah</th>
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-5 text-right">Aksi</th>
                   </tr>
@@ -1104,6 +1171,20 @@ export const SantriView: React.FC<SantriViewProps> = ({
                           <span>{s.jenjang || 'Madin'}</span>
                           <span className="text-slate-300 mx-1.5">/</span>
                           <span>{s.kelasMarhalah}</span>
+                        </td>
+                        <td className="py-3 px-4 max-w-[220px]">
+                          {s.alamatRumah ? (
+                            <span
+                              title={s.alamatRumah}
+                              className="block truncate text-xs text-slate-700"
+                            >
+                              {s.alamatRumah}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-amber-600 italic">
+                              Belum diisi
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
                           <span
@@ -1327,10 +1408,16 @@ export const SantriView: React.FC<SantriViewProps> = ({
                           : selectedSantri.kontakWali}
                       </dd>
                     </div>
-                    <div>
-                      <dt className="text-xs text-slate-500">Capaian Hafalan</dt>
-                      <dd className="font-mono tabular-nums font-medium text-teal-800 mt-0.5">
-                        {selectedSantri.capaianHafalanJuz} / {selectedSantri.targetHafalanJuz} Juz
+                    <div className="col-span-2">
+                      <dt className="text-xs text-slate-500">Alamat Rumah Lengkap</dt>
+                      <dd className="text-sm text-slate-900 mt-0.5 leading-relaxed">
+                        {selectedSantri.alamatRumah ? (
+                          selectedSantri.alamatRumah
+                        ) : (
+                          <span className="text-xs text-amber-700 italic">
+                            Belum diisi — silakan lengkapi melalui Edit Data Santri.
+                          </span>
+                        )}
                       </dd>
                     </div>
                   </dl>
@@ -2043,6 +2130,33 @@ export const SantriView: React.FC<SantriViewProps> = ({
                         <option value="Putri">Putri</option>
                       </select>
                     </div>
+
+                    <div>
+                      <label className={`block text-xs font-medium mb-1 ${alamatError ? 'text-red-700' : 'text-slate-700'}`}>
+                        Alamat Rumah Lengkap *
+                      </label>
+                      <textarea
+                        rows={2}
+                        required
+                        maxLength={FIELD_LIMITS.ALAMAT_RUMAH_MAX}
+                        value={form.alamatRumah}
+                        onChange={(e) => {
+                          setAlamatError(false);
+                          setForm({ ...form, alamatRumah: e.target.value });
+                        }}
+                        placeholder="Jalan / Dusun, RT/RW, Desa/Kelurahan, Kecamatan, Kota/Kabupaten"
+                        className={`w-full px-3 py-2 text-sm rounded-lg border focus:outline-none focus:ring-2 ${
+                          alamatError
+                            ? 'border-red-400 bg-red-50 text-red-900 focus:ring-red-400/20 focus:border-red-500'
+                            : 'border-slate-200 bg-white focus:ring-teal-700/20 focus:border-teal-700'
+                        }`}
+                      />
+                      <p className={`text-[11px] mt-1 ${alamatError ? 'text-red-600 font-medium' : 'text-slate-500'}`}>
+                        {alamatError
+                          ? `Wajib diisi minimal ${FIELD_LIMITS.ALAMAT_RUMAH_MIN} karakter sebelum menyimpan.`
+                          : `Wajib diisi (${form.alamatRumah.trim().length}/${FIELD_LIMITS.ALAMAT_RUMAH_MAX} karakter).`}
+                      </p>
+                    </div>
                   </div>
                 ) : (
                   <div className="space-y-4">
@@ -2120,42 +2234,6 @@ export const SantriView: React.FC<SantriViewProps> = ({
                       <p className="text-[11px] text-slate-500 mt-1">
                         Terpisah dari NIS Pesantren. Dapat dilengkapi kapan saja tanpa menghambat penyimpanan data.
                       </p>
-                    </div>
-
-
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">
-                          Target Hafalan (Juz)
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          max={30}
-                          step={0.5}
-                          value={form.targetHafalanJuz}
-                          onChange={(e) =>
-                            setForm({ ...form, targetHafalanJuz: Number(e.target.value) })
-                          }
-                          className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">
-                          Capaian Saat Ini (Juz)
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          max={30}
-                          step={0.5}
-                          value={form.capaianHafalanJuz}
-                          onChange={(e) =>
-                            setForm({ ...form, capaianHafalanJuz: Number(e.target.value) })
-                          }
-                          className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg"
-                        />
-                      </div>
                     </div>
                   </div>
                 )}

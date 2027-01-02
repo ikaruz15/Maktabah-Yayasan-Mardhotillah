@@ -161,6 +161,11 @@
           "maxLength": 10,
           "description": "Actual date the student joined the pondok (YYYY-MM-DD, backdatable, independent of createdAt)."
         },
+        "alamatRumah": {
+          "type": "string",
+          "maxLength": 320,
+          "description": "Full residential home address of the student (required in Santri form for new and edited entries)."
+        },
         "nisOverride": {
           "type": "boolean",
           "description": "True if nisPesantren was manually overridden by a Developer account."
